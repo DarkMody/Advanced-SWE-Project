@@ -32,6 +32,7 @@ services:
       Billers__AQUACO__BaseUrl: http://aquaco:8080
       Billers__TOPUPNET__BaseUrl: http://topupnet:8080
       Billers__TOPUPNET__Extra__CallbackUrl: http://api:8080/api/callbacks/topupnet
+      Billers__ELECTROCO__Extra__SigningKey: ${ELECTROCO_SIGNING_KEY:-electroco-dev-signing-key}
     ports:
       - "${API_PORT:-8080}:8080"
     restart: unless-stopped
@@ -41,6 +42,7 @@ services:
     build: ./mocks/ElectroCo
     environment:
       PORT: 8080
+      ELECTROCO_SIGNING_KEY: ${ELECTROCO_SIGNING_KEY:-electroco-dev-signing-key}
     ports:
       - "${ELECTROCO_PORT:-8081}:8080"
 
