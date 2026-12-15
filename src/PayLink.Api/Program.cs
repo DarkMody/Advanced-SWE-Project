@@ -1,7 +1,14 @@
 using Npgsql;
+using PayLink.Api.BillerIntegration;
 
 var builder = WebApplication.CreateBuilder(args);
+
+builder.Services.AddControllers();
+builder.Services.AddBillerIntegration(builder.Configuration);
+
 var app = builder.Build();
+
+app.MapControllers();
 
 // Liveness: the app is running.
 app.MapGet("/health", () => Results.Ok(new { status = "Healthy" }));

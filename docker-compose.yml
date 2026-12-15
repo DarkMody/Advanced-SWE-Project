@@ -20,13 +20,43 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      electroco:
+        condition: service_started
+      aquaco:
+        condition: service_started
+      topupnet:
+        condition: service_started
     environment:
       ConnectionStrings__Default: Host=db;Port=5432;Database=${POSTGRES_DB:-paylink};Username=${POSTGRES_USER:-paylink};Password=${POSTGRES_PASSWORD:-change_me}
+      Billers__ELECTROCO__BaseUrl: http://electroco:8080
+      Billers__AQUACO__BaseUrl: http://aquaco:8080
+      Billers__TOPUPNET__BaseUrl: http://topupnet:8080
+      Billers__TOPUPNET__Extra__CallbackUrl: http://api:8080/api/callbacks/topupnet
     ports:
       - "${API_PORT:-8080}:8080"
     restart: unless-stopped
 
-  # Mock billers (ElectroCo, AquaCo, TopUpNet) will be added in Phase 2.
+  # Mock billers. Change their behaviour at runtime with POST /admin/config (see mocks/README.md).
+  electroco:
+    build: ./mocks/ElectroCo
+    environment:
+      PORT: 8080
+    ports:
+      - "${ELECTROCO_PORT:-8081}:8080"
+
+  aquaco:
+    build: ./mocks/AquaCo
+    environment:
+      PORT: 8080
+    ports:
+      - "${AQUACO_PORT:-8082}:8080"
+
+  topupnet:
+    build: ./mocks/TopUpNet
+    environment:
+      PORT: 8080
+    ports:
+      - "${TOPUPNET_PORT:-8083}:8080"
 
 volumes:
   pgdata:
