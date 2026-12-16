@@ -42,7 +42,9 @@ public static class PaymentStatePolicy
             [PaymentState.Refunded] = []
         };
 
-    public static bool CanTransition(PaymentState from, PaymentState to) => Allowed[from].Contains(to);
+    public static bool CanTransition(PaymentState from, PaymentState to) =>
+        Enum.IsDefined(from) && Enum.IsDefined(to) &&
+        Allowed.TryGetValue(from, out var allowedTargets) && allowedTargets.Contains(to);
 
     public static PaymentStateTransition Create(
         PaymentState from,
