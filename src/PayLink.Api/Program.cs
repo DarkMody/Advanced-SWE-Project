@@ -1,24 +1,83 @@
 using Npgsql;
+using System.Text.Json.Serialization;
 using PayLink.Api.BillerIntegration;
+using PayLink.Api.Database;
+using PayLink.Api.Modules.AccountsAndWallet;
+using PayLink.Api.Modules.Audit;
+using PayLink.Api.Modules.BillerCatalog;
+using PayLink.Api.Modules.Support;
+using PayLink.Api.Persistence;
 
 var builder = WebApplication.CreateBuilder(args);
 
-builder.Services.AddControllers();
+var connectionString = builder.Configuration.GetConnectionString("Default");
+var usePostgres = !string.IsNullOrWhiteSpace(connectionString);
+
+builder.Services.AddControllers()
+    .AddJsonOptions(options =>
+        options.JsonSerializerOptions.Converters.Add(new JsonStringEnumConverter()));
+builder.Services.ConfigureHttpJsonOptions(options =>
+    options.SerializerOptions.Converters.Add(new JsonStringEnumConverter()));
+builder.Services.AddEndpointsApiExplorer();
+builder.Services.AddSwaggerGen();
+
 builder.Services.AddBillerIntegration(builder.Configuration);
+
+// Member 2: use PostgreSQL when configured; otherwise use the seeded in-memory store
+// for local development and API integration tests.
+builder.Services.AddSingleton<IPayLinkStore>(_ =>
+    usePostgres ? new PostgresPayLinkStore(connectionString!) : new InMemoryPayLinkStore());
+
+builder.Services.AddScoped<IAuditService, AuditService>();
+builder.Services.AddScoped<IAccountsAndWalletService, AccountsAndWalletService>();
+builder.Services.AddScoped<IBillerCatalogService, BillerCatalogService>();
+builder.Services.AddScoped<ISupportService, SupportService>();
+
+if (usePostgres)
+{
+    builder.Services.AddSingleton(sp => new DatabaseMigrator(
+        connectionString!,
+        sp.GetRequiredService<ILogger<DatabaseMigrator>>()));
+}
 
 var app = builder.Build();
 
+if (app.Environment.IsDevelopment())
+{
+    app.UseSwagger();
+    app.UseSwaggerUI();
+}
+
+// Apply the idempotent SQL migrations before accepting requests when PostgreSQL is configured.
+if (usePostgres)
+{
+    await app.Services.GetRequiredService<DatabaseMigrator>().MigrateAsync();
+}
+
 app.MapControllers();
+app.MapAccountsAndWalletEndpoints();
+app.MapBillerCatalogEndpoints();
+app.MapSupportEndpoints();
+app.MapAuditEndpoints();
 
 // Liveness: the app is running.
 app.MapGet("/health", () => Results.Ok(new { status = "Healthy" }));
 
-// Readiness: the app can reach the database.
-app.MapGet("/health/db", async (IConfiguration config) =>
+// Readiness: check PostgreSQL when configured. Development without a connection string
+// deliberately uses the seeded in-memory store instead.
+app.MapGet("/health/db", async (IConfiguration config, IWebHostEnvironment environment) =>
 {
+    var configuredConnection = config.GetConnectionString("Default");
+    if (string.IsNullOrWhiteSpace(configuredConnection))
+    {
+        return environment.IsDevelopment()
+            ? Results.Ok(new { status = "Healthy", database = "in-memory" })
+            : Results.Json(new { status = "Unhealthy", database = "not-configured" }, statusCode: 503);
+    }
+
     try
     {
-        await using var conn = new NpgsqlConnection(config.GetConnectionString("Default"));
+        await using var conn = new NpgsqlConnection(configuredConnection);
         await conn.OpenAsync();
         return Results.Ok(new { status = "Healthy", database = "up" });
     }
@@ -29,3 +88,5 @@ app.MapGet("/health/db", async (IConfiguration config) =>
 });
 
 app.Run();
+
+public partial class Program { }
