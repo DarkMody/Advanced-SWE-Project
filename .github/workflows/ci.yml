@@ -23,14 +23,19 @@ jobs:
         run: dotnet restore
 
       - name: Lint (Check formatting)
-        run: dotnet format --verify-no-changes --no-restore
+        run: |
+          dotnet format src/PayLink.Api/PayLink.Api.csproj --verify-no-changes --no-restore
+          dotnet format tests/PayLink.Tests/PayLink.Tests.csproj --verify-no-changes --no-restore
 
       - name: Build
         run: dotnet build --configuration Release --no-restore
 
-      - name: Run unit and integration tests with coverage
+      - name: Run all solution tests (API + Mock servers)
+        run: dotnet test --configuration Release --no-build --verbosity normal
+
+      - name: Run PayLink.Tests with domain coverage
         run: |
-          dotnet test --configuration Release --no-build \
+          dotnet test tests/PayLink.Tests/PayLink.Tests.csproj --configuration Release --no-build \
             --settings tests/coverage.runsettings \
             --collect:"XPlat Code Coverage" \
             --results-directory ./coverage \

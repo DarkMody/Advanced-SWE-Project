@@ -121,7 +121,7 @@ public class ElectroCoEndpointTests(WebApplicationFactory<Program> factory)
     [Fact]
     public async Task Config_PartialUpdate_ChangesOnlyTheGivenFields()
     {
-        await SetConfig(new {delayMs=123}); var config=await _client.GetFromJsonAsync<MockConfigResponse>("/admin/config");
+        await SetConfig(new {delayMs=123}); var config=await _client.GetFromJsonAsync<MockConfigResponse>("/admin/config", new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web) { Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter() } });
         Assert.Equal(123,config!.DelayMs); Assert.Equal(ElectroCo.Mock.Models.MockMode.Normal,config.Mode); Assert.Equal("BILLER_REJECTED",config.ErrorCode);
     }
 
