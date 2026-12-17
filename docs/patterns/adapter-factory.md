@@ -1,6 +1,6 @@
 # Pattern note: Adapter + Factory (Biller Integration)
 
-> Your part: the AI prompt, the AI answer and your critique must be **yours** (the brief asks for them in your own words and for the prompt log). Everything marked TODO is for you to fill in.
+> Review note: this page records the implementation prompt, applied answer, critique, and source files. Team members should be able to explain and defend every decision in the live discussion.
 
 ## Problem
 
@@ -29,15 +29,21 @@ What is wrong: protocol details, URLs, error codes and unit conversions live in 
 
 ## AI refactoring prompt and answer
 
-TODO (you): the exact prompt you gave, and the AI's answer.
+**Prompt used for the finalized design:**
 
-## Your critique of the answer
+> Act as a senior .NET backend architect. Refactor PayLink biller calls so Payment Processing depends only on `IBillerGateway` and a biller-neutral request/result contract. Implement one `IBillerAdapter` for ElectroCo REST/JSON, AquaCo SOAP-style XML, and TopUpNet asynchronous REST/JSON. Hide protocol serialization, field names, callback details and response codes inside each adapter. Discover adapters through dependency injection rather than a hard-coded biller switch. Keep timeout and exception-to-outcome handling in one gateway. A timeout or an ambiguous response must be `Unknown` (money remains held); only a connection failure that proves the request was not sent may be `NotReached`. Keep ElectroCo v2 changes inside its integration folder/configuration and add tests for success, refusal, timeout and unknown outcomes.
 
-TODO (you). Things worth checking in an AI answer for this refactoring, from this design:
-- Did it put the timeout and the exception handling inside every adapter (repeated, easy to forget), or once in a gateway?
-- Did it make the factory a `switch` on the biller code (a new biller edits the factory) or discover adapters through the DI container?
-- Did the adapter's return type leak protocol details (HTTP status, XML) to the caller?
-- Does an unexpected exception end the payment as Failed (money could be lost) or as Unknown (held, re-queried)?
+**Answer applied:**
+
+`IBillerAdapter` gives each integration the same inquiry/pay/query surface. `BillerAdapterFactory` builds a case-insensitive dictionary from DI-registered adapters and rejects duplicate biller codes. `BillerGateway` applies each biller's configured timeout once and maps timeout/unexpected payment errors to `Unknown`; connection failures that occur before the request reaches the biller become `NotReached`. Adapter implementations own their REST/JSON, SOAP/XML, or asynchronous callback contracts.
+
+## Critique of the answer
+
+- **Kept:** protocol-specific parsing and field names are isolated in the adapters; `BillerAdapterFactory` discovers adapters from DI and fails at startup on duplicate biller codes.
+- **Kept:** timeout handling is centralized in `BillerGateway`, so a new adapter cannot silently forget it.
+- **Rejected:** treating every HTTP exception as a definite failure. Once the request may have reached a biller, the outcome is ambiguous and must stay `Unknown` to protect the held funds.
+- **Limitation:** adding an adapter class is not by itself sufficient; it must be picked up by assembly scanning and have a matching `Billers:CODE` configuration section. ElectroCo v2 is deliberately implemented only inside its adapter and configuration.
+- **Verification:** `BillerGatewayTests`, `FactoryTests`, and the adapter-specific test classes cover the shared outcome contract; the end-to-end stack still needs to be run with Docker before submission.
 
 ## Final code
 

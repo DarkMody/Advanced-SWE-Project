@@ -25,14 +25,21 @@ public static class AccountsAndWalletEndpoints
 
         group.MapGet("/{accountId:guid}", async (
             Guid accountId,
+            HttpContext http,
+            IPayLinkStore store,
+            IAuditService auditService,
             IAccountsAndWalletService service,
             CancellationToken ct) =>
         {
+            var denied = await EndpointHelpers.EnsureAccountReadAccessAsync(http, store, auditService, accountId);
+            if (denied is not null) return denied;
             var result = await service.GetProfileAsync(accountId, ct);
             return EndpointHelpers.ToHttpResult(result);
         })
         .WithSummary("Get customer/agent account profile, verification limits, and wallet balance")
         .Produces<AccountProfileResponse>(200)
+        .Produces<ApiErrorResponse>(401)
+        .Produces<ApiErrorResponse>(403)
         .Produces<ApiErrorResponse>(404);
 
         group.MapPost("/{accountId:guid}/verify", async (
@@ -54,14 +61,21 @@ public static class AccountsAndWalletEndpoints
 
         group.MapGet("/{accountId:guid}/wallet", async (
             Guid accountId,
+            HttpContext http,
+            IPayLinkStore store,
+            IAuditService auditService,
             IAccountsAndWalletService service,
             CancellationToken ct) =>
         {
+            var denied = await EndpointHelpers.EnsureAccountReadAccessAsync(http, store, auditService, accountId);
+            if (denied is not null) return denied;
             var result = await service.GetWalletBalanceAsync(accountId, ct);
             return EndpointHelpers.ToHttpResult(result);
         })
         .WithSummary("Get available and held wallet balances computed strictly from ledger entries")
         .Produces<WalletBalance>(200)
+        .Produces<ApiErrorResponse>(401)
+        .Produces<ApiErrorResponse>(403)
         .Produces<ApiErrorResponse>(404);
 
         group.MapGet("/{accountId:guid}/wallet/transactions", async (

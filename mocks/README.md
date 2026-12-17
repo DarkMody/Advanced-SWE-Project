@@ -4,7 +4,7 @@ Three standalone mock billers for the Biller Integration module. Each one is a s
 
 | Biller | Folder | Style | Port (compose) | Default speed |
 |---|---|---|---|---|
-| ElectroCo | `ElectroCo/` | REST/JSON, immediate confirmation, API v1 (v2 = Phase 2 change request) | 8081 | 200 ms |
+| ElectroCo | `ElectroCo/` | REST/JSON, immediate confirmation; API v2 is the PayLink integration contract (v1 remains available for compatibility) | 8081 | 200 ms |
 | AquaCo | `AquaCo/` | SOAP-style XML, own field names and result codes, rejects payments above the bill | 8082 | 2 to 4 s |
 | TopUpNet | `TopUpNet/` | REST/JSON async: `ACCEPTED` now, callback later | 8083 | callback after 3 s |
 
@@ -31,7 +31,7 @@ All three have the same control surface: `GET/POST /admin/config` (change mode, 
     ports: ["8083:8080"]
 ```
 
-The runtime image has no curl, so there is no container healthcheck; use `GET /health` from outside.
+Compose uses a lightweight TCP/HTTP healthcheck for all mock containers; each mock also exposes `GET /health` for external checks.
 
 ## Which mock covers which hard case
 

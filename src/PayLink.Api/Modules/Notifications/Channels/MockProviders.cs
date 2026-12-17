@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Net.Mail;
 using Microsoft.Extensions.Logging;
 using PayLink.Api.Shared;
 
@@ -55,6 +56,29 @@ public sealed class MockPushProvider(TimeProvider clock, ILogger<MockPushProvide
         _sent.Enqueue(new SentMessage(userId.ToString(), body, clock.GetUtcNow().UtcDateTime));
         while (_sent.Count > Keep && _sent.TryDequeue(out _)) { }
         logger.LogInformation("Push to user {UserId}: {Body}", userId, body);
+        return Task.FromResult(DeliveryResult.Ok);
+    }
+}
+
+
+/// <summary>In-memory stand-in for an email provider. It validates recipients and records accepted messages.</summary>
+public sealed class MockEmailProvider(TimeProvider clock, ILogger<MockEmailProvider> logger) : IEmailProvider
+{
+    private const int Keep = 200;
+    private readonly ConcurrentQueue<SentMessage> _sent = new();
+
+    public IReadOnlyCollection<SentMessage> Sent => _sent.ToArray();
+
+    public Task<DeliveryResult> SendAsync(string emailAddress, string body, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (!MailAddress.TryCreate(emailAddress, out var address) ||
+            !string.Equals(address.Address, emailAddress, StringComparison.OrdinalIgnoreCase))
+            return Task.FromResult(DeliveryResult.Permanent("Invalid email address."));
+
+        _sent.Enqueue(new SentMessage(address.Address, body, clock.GetUtcNow().UtcDateTime));
+        while (_sent.Count > Keep && _sent.TryDequeue(out _)) { }
+        logger.LogInformation("Email notification accepted for {EmailDomain}.", address.Host);
         return Task.FromResult(DeliveryResult.Ok);
     }
 }

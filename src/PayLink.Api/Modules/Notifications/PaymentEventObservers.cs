@@ -110,6 +110,14 @@ public sealed class ChannelNotificationObserver(
             return;
         }
 
+        if (string.Equals(channelName, NotificationChannels.Email, StringComparison.OrdinalIgnoreCase) &&
+            string.IsNullOrWhiteSpace(bundle.Value.User.EmailAddress))
+        {
+            logger.LogDebug("Account {AccountId} has no email address; email notification for payment {Reference} was skipped.",
+                e.CustomerAccountId, e.PaymentReference);
+            return;
+        }
+
         var now = clock.GetUtcNow().UtcDateTime;
         var retry = await settings.GetAsync(ct);
 

@@ -28,7 +28,7 @@ public enum OutcomeApplication
 }
 
 /// <summary>
-/// PORT, implemented by Payment Processing (the State pattern owner). Biller Integration calls it when a biller's
+/// PORT, implemented by Payment Processing (the payment finite-state-machine owner). Biller Integration calls it when a biller's
 /// answer arrives outside the normal request/response (callback, re-query, reconciliation).
 /// <para>Contract for the implementation:</para>
 /// <list type="bullet">

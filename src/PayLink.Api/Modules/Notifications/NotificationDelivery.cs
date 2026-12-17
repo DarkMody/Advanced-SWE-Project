@@ -35,7 +35,7 @@ public sealed class NotificationDelivery(
             try
             {
                 var user = await accounts.GetUserByIdAsync(notification.UserId, ct);
-                var message = new NotificationMessage(notification.Id, notification.UserId, user?.PhoneNumber, notification.RenderedBody);
+                var message = new NotificationMessage(notification.Id, notification.UserId, user?.PhoneNumber, notification.RenderedBody, user?.EmailAddress);
                 result = await channel.SendAsync(message, ct);
             }
             catch (Exception exception) when (exception is not OperationCanceledException)

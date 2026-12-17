@@ -39,7 +39,7 @@ second="$(pay "$key")"
 
 echo "5. Wait for the notifications (API -> Redis -> worker)"
 for _ in $(seq 1 30); do
-  history="$(curl -fsS "$API/api/v1/support/payments/$reference" -H 'X-User-Role: Support' -H 'X-User-Id: aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa2' || true)"
+  history="$(curl -fsS "$API/api/v1/support/payments/$reference" -H 'X-User-Id: aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa2' || true)"
   sent="$(jq '[.notifications[]? | select(.status=="Sent")] | length' <<<"${history:-{\}}" 2>/dev/null || echo 0)"
   [ "${sent:-0}" -ge 2 ] && break
   sleep 1

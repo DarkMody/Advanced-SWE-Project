@@ -30,7 +30,7 @@ fi
 
 echo "==> Deployment of ${TAG} FAILED" >&2
 docker compose ps || true
-docker compose logs --tail=60 api notifications-worker || true
+docker compose logs --tail=60 api notifications-worker reconciliation-worker || true
 
 if [ -n "$PREVIOUS" ] && [ "$PREVIOUS" != "$TAG" ]; then
   echo "==> Rolling back to ${PREVIOUS}" >&2

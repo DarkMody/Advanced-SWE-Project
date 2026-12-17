@@ -142,6 +142,13 @@ internal sealed class InMemoryPaymentSystem(TimeProvider clock, RetryPolicy? pol
             var payment = _payments[reference];
             payment.QueryAttempts = attemptsDone;
             payment.NextQueryAt = nextQueryAt;
+            if (nextQueryAt is null && payment.Status == PaymentStatuses.SentToBiller)
+            {
+                // Match production stores: an accepted callback payment with no final answer after all re-queries
+                // becomes Unknown, not Failed, and remains eligible for reconciliation.
+                payment.Status = PaymentStatuses.Unknown;
+                payment.FailureReason = "No answer after all re-queries.";
+            }
         }
 
         return Task.CompletedTask;

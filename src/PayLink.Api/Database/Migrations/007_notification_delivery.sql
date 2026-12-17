@@ -1,4 +1,4 @@
--- Migration 006: notification delivery (Member 4).
+-- Migration 007: notification delivery (Member 4).
 -- One notification per payment, event type and channel: a message that arrives twice from the broker
 -- (at-least-once delivery) or a duplicate biller callback never sends a second SMS or push.
 -- PaymentId is nullable and NULLs are distinct in a unique index, so notifications without a payment are not affected.
@@ -11,3 +11,4 @@ CREATE INDEX IF NOT EXISTS "IX_Notifications_Pending_NextRetry"
 
 CREATE INDEX IF NOT EXISTS "IX_NotificationAttempts_NotificationId"
     ON "NotificationAttempts" ("NotificationId", "AttemptNumber");
+

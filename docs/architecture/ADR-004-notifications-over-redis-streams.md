@@ -27,7 +27,7 @@ Option D.
 - A separate container, `notifications-worker` (same image, `Notifications__Mode=Consumer`), reads the stream in the consumer group `notifications`, acknowledges a message when it was handled, and runs the retry sweeper.
 - The API runs as `Notifications__Mode=Publisher`. Without Redis configured the same code runs in `Embedded` mode with the in-memory bus (local runs, unit tests).
 - The event carries ids, amounts and the reason, **no phone number**. The consumer looks the customer up in its own database tables.
-- Idempotency: unique index on `Notifications (PaymentId, EventType, Channel)` (migration 006). A message delivered twice, or a duplicate TopUpNet callback, creates no second notification.
+- Idempotency: unique index on `Notifications (PaymentId, EventType, Channel)` (migration 007). A message delivered twice, or a duplicate TopUpNet callback, creates no second notification.
 - A message whose handler keeps failing (5 times) is moved to `paylink.payment-events.dead` so that the stream keeps moving.
 
 ## Who owns which data

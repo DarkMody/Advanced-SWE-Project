@@ -4,16 +4,18 @@
 
 ## 1. Pattern-to-Folder Mapping Table
 
+The rubric's five-pattern requirement is met by **six GoF patterns actually implemented** below. The payment lifecycle state machine is documented separately and is not counted as a GoF State Pattern.
+
 | # | Pattern | Module / Feature | Owner | Target Folder / Namespace | Status |
 |---|---|---|---|---|---|
-| 1 | **State machine (enum + transition table)** | Payment life cycle (`Initiated` → `FundsHeld` → `SentToBiller` → `Completed`/`Failed`/`Unknown` → `Refunded`/`Rejected`); not GoF State Pattern | Member 1 | `src/PayLink.Api/Payments/PaymentState.cs`, persistence `MoveAsync` methods | Documented (M1) |
-| 2 | **Chain of Responsibility** | Fraud & Limit Checks (Blocked Account → Single/Daily Limit → Velocity Rule) | Member 1 | `src/PayLink.Api/Payments/FraudChecks.cs`; attempt counts are supplied by persistence | Documented (M1) |
-| 3 | **Adapter** | Biller Protocol Isolation (`ElectroCoRestAdapter`, `AquaCoSoapAdapter`, `TopUpNetAsyncAdapter`) | Member 3 | `src/PayLink.Api/BillerIntegration/Adapters/` | Documented (M3) |
-| 4 | **Factory** | Biller Adapter Resolution by Biller Code / Protocol | Member 3 | `src/PayLink.Api/BillerIntegration/Gateway/BillerAdapterFactory.cs` | Documented (M3) |
-| 5 | **Command** | `Unknown` Payment Re-Query Retries (1m, 5m, 15m) | Member 3 | `src/PayLink.Api/BillerIntegration/Requery/` | Documented (M3) |
-| 6 | **Strategy** | Service Fee & Promotion Calculation (`Fixed`, `PercentageWithMin`, `Tiered`, `PromotionZeroFee`) | Member 4 | `src/PayLink.Api/Modules/FeesAndCommissions/Strategies/` | Documented (M4) |
-| 7 | **Observer** | Payment State Change → Multi-Channel Notifications (SMS, Push, Email) | Member 4 | `src/PayLink.Api/Modules/Notifications/` | Documented (M4) |
-| — | *Supporting Pattern:* **Repository / Store + Pessimistic Row Lock** | Ledger-derived wallet balance & Hard Case #4 concurrency protection | Member 2 | `src/PayLink.Api/Persistence/` (`IPayLinkStore`, `PostgresPayLinkStore`, `InMemoryPayLinkStore`) | Implemented (M2) |
+| 1 | **Chain of Responsibility** | Fraud & Limit Checks (Blocked Account → Single/Daily Limit → Velocity Rule) | Member 1 | `src/PayLink.Api/Payments/FraudChecks.cs` | Implemented + reviewed |
+| 2 | **Adapter** | Protocol isolation for ElectroCo REST, AquaCo SOAP/XML and TopUpNet asynchronous REST | Member 3 | `src/PayLink.Api/BillerIntegration/Adapters/` | Implemented + reviewed |
+| 3 | **Factory** | Resolve one biller adapter by code through DI discovery | Member 3 | `src/PayLink.Api/BillerIntegration/Gateway/BillerAdapterFactory.cs` | Implemented + reviewed |
+| 4 | **Command** | Persisted Unknown / callback re-query commands (1m, 5m, 15m) | Member 3 | `src/PayLink.Api/BillerIntegration/Requery/` | Implemented + reviewed |
+| 5 | **Strategy** | Fixed, percentage-with-minimum, tiered and promotion fee calculation | Member 4 | `src/PayLink.Api/Modules/FeesAndCommissions/Strategies/` | Implemented + reviewed |
+| 6 | **Observer** | Payment state change → SMS, Push and optional Email notifications | Member 4 | `src/PayLink.Api/Modules/Notifications/` | Implemented + reviewed |
+| — | *Domain implementation (not counted):* **finite-state machine** | Payment lifecycle transition table | Member 1 | `src/PayLink.Api/Payments/PaymentStatePolicy.cs`, persistence `MoveAsync` methods | Implemented + explicitly distinguished from GoF State |
+| — | *Supporting pattern:* **Repository / Store + pessimistic row lock** | Ledger-derived wallet balance and Hard Case #4 | Member 2 | `src/PayLink.Api/Persistence/` | Implemented |
 
 ---
 

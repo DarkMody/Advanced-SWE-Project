@@ -4,18 +4,20 @@ using StackExchange.Redis;
 namespace PayLink.Api.Modules.Notifications.Eventing;
 
 /// <summary>
-/// Redis Streams broker. Publishing is XADD; each consumer group reads with XREADGROUP and acknowledges with XACK.
-/// A message that was read but not acknowledged (the consumer crashed or the handler threw) stays in the group's
-/// pending list and is read again, so nothing is lost; a message that keeps failing goes to "&lt;stream&gt;.dead".
+/// Redis Streams broker. Publishing is XADD; consumers use a group and acknowledge successful messages with XACK.
+/// Pending messages abandoned by an old consumer are reclaimed with XAUTOCLAIM after the idle threshold. Handler
+/// failure counts live in Redis (not process memory), so restarts do not reset poison-message protection.
 /// </summary>
 public sealed class RedisEventBus : IEventBus, IAsyncDisposable
 {
     private const int MaxHandlerFailures = 5;
+    private const long ReclaimAfterMilliseconds = 60_000;
+    private const int ReadBatchSize = 20;
+    private static readonly TimeSpan FailureCounterTtl = TimeSpan.FromDays(30);
     private const string PayloadField = "payload";
 
     private readonly Lazy<Task<ConnectionMultiplexer>> _connection;
     private readonly ILogger<RedisEventBus> _logger;
-    private readonly Dictionary<string, int> _failures = [];
 
     public RedisEventBus(string connectionString, ILogger<RedisEventBus> logger)
     {
@@ -32,6 +34,7 @@ public sealed class RedisEventBus : IEventBus, IAsyncDisposable
 
     public async Task PublishAsync(string stream, string payload, CancellationToken ct)
     {
+        ct.ThrowIfCancellationRequested();
         var db = await DatabaseAsync();
         await db.StreamAddAsync(stream, PayloadField, payload, maxLength: 100_000, useApproximateMaxLength: true);
     }
@@ -42,14 +45,45 @@ public sealed class RedisEventBus : IEventBus, IAsyncDisposable
         var db = await DatabaseAsync();
         await EnsureGroupAsync(db, stream, group, ct);
 
-        // First read this consumer's own unacknowledged messages ("0"), then only new ones (">").
+        // XAUTOCLAIM recovers entries held by consumers from previous process instances. The cursor is advanced
+        // one page at a time so a large pending list cannot block new messages indefinitely.
+        RedisValue claimCursor = "0-0";
         var readingPending = true;
         while (!ct.IsCancellationRequested)
         {
             try
             {
+                var claimed = await db.StreamAutoClaimAsync(
+                    stream, group, consumer, ReclaimAfterMilliseconds, claimCursor, count: ReadBatchSize);
+                claimCursor = claimed.NextStartId;
+
+                if (claimed.ClaimedEntries.Length > 0)
+                {
+                    foreach (var entry in claimed.ClaimedEntries)
+                    {
+                        if (!await HandleAsync(db, stream, group, entry, handler, ct))
+                            readingPending = true;
+                    }
+
+                    // Finish scanning the current PEL page before asking for new messages.
+                    if (claimCursor != "0-0")
+                        continue;
+
+                    // Let the next iteration start a fresh sweep; own pending entries are read below.
+                    claimCursor = "0-0";
+                }
+                else if (claimCursor != "0-0")
+                {
+                    continue;
+                }
+                else
+                {
+                    claimCursor = "0-0";
+                }
+
+                // First read this consumer's unacknowledged entries ("0"), then only new ones (">").
                 RedisValue position = readingPending ? "0" : StreamPosition.NewMessages;
-                var entries = await db.StreamReadGroupAsync(stream, group, consumer, position, count: 20);
+                var entries = await db.StreamReadGroupAsync(stream, group, consumer, position, count: ReadBatchSize);
                 if (entries.Length == 0)
                 {
                     readingPending = false;
@@ -57,10 +91,13 @@ public sealed class RedisEventBus : IEventBus, IAsyncDisposable
                     continue;
                 }
 
+                // If a full page was returned, there may be more pending items for this consumer.
+                // Keep reading the pending list until it is drained; otherwise an old page could starve.
+                readingPending = entries.Length == ReadBatchSize;
                 foreach (var entry in entries)
                 {
                     if (!await HandleAsync(db, stream, group, entry, handler, ct))
-                        readingPending = true; // look at the pending list again after a failure
+                        readingPending = true;
                 }
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -81,25 +118,34 @@ public sealed class RedisEventBus : IEventBus, IAsyncDisposable
     {
         var payload = entry.Values.FirstOrDefault(v => v.Name == PayloadField).Value.ToString();
         var id = entry.Id.ToString();
+        var failureKey = FailureCounterKey(stream, group, id);
         try
         {
             await handler(payload, ct);
             await db.StreamAcknowledgeAsync(stream, group, entry.Id);
-            _failures.Remove(id);
+            await db.KeyDeleteAsync(failureKey);
             return true;
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
-            var failures = _failures.GetValueOrDefault(id) + 1;
-            _failures[id] = failures;
+            // Persist the delivery count; in-memory counters would reset whenever a worker is restarted.
+            var failures = await db.StringIncrementAsync(failureKey);
+            await db.KeyExpireAsync(failureKey, FailureCounterTtl);
             _logger.LogWarning(exception, "Handler failed for {Id} (failure {Failures} of {Max}).", id, failures, MaxHandlerFailures);
 
             if (failures >= MaxHandlerFailures)
             {
-                // Poison message: park it so the stream keeps moving.
-                await db.StreamAddAsync(stream + ".dead", PayloadField, payload);
+                // Keep the original source ID and consumer group so an operator can trace the dead letter.
+                await db.StreamAddAsync(stream + ".dead",
+                [
+                    new NameValueEntry(PayloadField, payload),
+                    new NameValueEntry("sourceId", id),
+                    new NameValueEntry("consumerGroup", group),
+                    new NameValueEntry("failedAttempts", failures),
+                    new NameValueEntry("error", exception.Message)
+                ]);
                 await db.StreamAcknowledgeAsync(stream, group, entry.Id);
-                _failures.Remove(id);
+                await db.KeyDeleteAsync(failureKey);
                 _logger.LogError("Message {Id} moved to {Stream}.dead after {Max} failures.", id, stream, MaxHandlerFailures);
                 return true;
             }
@@ -108,6 +154,9 @@ public sealed class RedisEventBus : IEventBus, IAsyncDisposable
             return false;
         }
     }
+
+    private static RedisKey FailureCounterKey(string stream, string group, string id) =>
+        $"{stream}:consumer:{group}:message:{id}:handler-failures";
 
     private async Task EnsureGroupAsync(IDatabase db, string stream, string group, CancellationToken ct)
     {

@@ -32,7 +32,7 @@ public sealed class PostgresIntegrationTests(PostgresTestFixture fixture)
     private static string UniquePhone() => $"015{Random.Shared.Next(10000000, 99999999)}";
 
     [SkippableFact]
-    public async Task Migrations_CreateAll20Tables_AreIdempotent_AndEnforceAppendOnlyTriggers()
+    public async Task Migrations_CreateAll22TablesAndOptionalEmail_AreIdempotent_AndEnforceAppendOnlyTriggers()
     {
         Skip.IfNot(fixture.IsAvailable, fixture.SkipReason);
 
@@ -46,7 +46,7 @@ public sealed class PostgresIntegrationTests(PostgresTestFixture fixture)
         await using (var migCmd = new NpgsqlCommand("""SELECT COUNT(*) FROM "SchemaMigrations";""", conn))
         {
             var appliedCount = Convert.ToInt32(await migCmd.ExecuteScalarAsync());
-            Assert.Equal(5, appliedCount);
+            Assert.Equal(8, appliedCount);
         }
 
         var expectedTables = new[]
@@ -55,7 +55,7 @@ public sealed class PostgresIntegrationTests(PostgresTestFixture fixture)
             "Billers", "Services", "FeeRules", "Promotions", "PaymentLimits", "SystemConfigurations",
             "Payments", "LedgerEntries", "AuditRecords", "PaymentStateTransitions",
             "PaymentSubmissionAttempts", "PaymentAttempts", "IdempotencyRecords",
-            "Notifications", "NotificationAttempts", "RefundRequests", "SchemaMigrations"
+            "Notifications", "NotificationAttempts", "RefundRequests", "ReconciliationReports", "SchemaMigrations"
         };
 
         var actualTables = new HashSet<string>(StringComparer.Ordinal);
@@ -76,6 +76,20 @@ public sealed class PostgresIntegrationTests(PostgresTestFixture fixture)
         {
             Assert.Contains(table, actualTables);
         }
+
+        await using (var emailColumnCmd = new NpgsqlCommand("""SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'Users' AND column_name = 'EmailAddress');""", conn))
+        {
+            Assert.True((bool)(await emailColumnCmd.ExecuteScalarAsync())!);
+        }
+
+        // Migration prefixes are a public sequence: duplicate or missing numbers make deployments ambiguous.
+        var migrationDirectory = Path.Combine(AppContext.BaseDirectory, "Database", "Migrations");
+        var migrationVersions = Directory.GetFiles(migrationDirectory, "*.sql")
+            .Select(file => Path.GetFileName(file).Split('_', 2)[0])
+            .Select(prefix => int.Parse(prefix, System.Globalization.CultureInfo.InvariantCulture))
+            .Order()
+            .ToArray();
+        Assert.Equal(Enumerable.Range(1, 8), migrationVersions);
 
         // Create a real ledger entry + audit record and verify append-only triggers block UPDATE/DELETE
         var reg = await fixture.WalletService.RegisterCustomerAsync(
@@ -401,7 +415,7 @@ public sealed class PostgresIntegrationTests(PostgresTestFixture fixture)
 
         // Verify FR-28 daily totals endpoint over HTTP
         using var dailyReq = new HttpRequestMessage(HttpMethod.Get, "/api/v1/admin/reports/daily-totals?date=2026-12-18");
-        dailyReq.Headers.Add("X-User-Role", "Admin");
+        dailyReq.Headers.Add("X-User-Id", "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa1");
         var dailyResp = await client.SendAsync(dailyReq);
         Assert.Equal(HttpStatusCode.OK, dailyResp.StatusCode);
     }

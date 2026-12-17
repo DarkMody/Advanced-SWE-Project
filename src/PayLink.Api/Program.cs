@@ -1,6 +1,4 @@
-using System.Reflection;
 using System.Text.Json.Serialization;
-using Microsoft.OpenApi.Models;
 using Npgsql;
 using PayLink.Api.BillerIntegration;
 using PayLink.Api.BillerIntegration.Callbacks;
@@ -17,6 +15,7 @@ using PayLink.Api.Modules.Notifications;
 using PayLink.Api.Modules.Support;
 using PayLink.Api.Payments;
 using PayLink.Api.Persistence;
+using PayLink.Api.Swagger;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -30,57 +29,7 @@ builder.Services.AddControllers()
 builder.Services.ConfigureHttpJsonOptions(options =>
     options.SerializerOptions.Converters.Add(new JsonStringEnumConverter()));
 
-builder.Services.AddEndpointsApiExplorer();
-builder.Services.AddSwaggerGen(options =>
-{
-    options.SwaggerDoc("v1", new OpenApiInfo
-    {
-        Title = "PayLink Bill-Payment & Wallet API",
-        Version = "v1",
-        Description = "PayLink modular monolith API for Accounts & Wallet, Biller Catalog, Support Operations, Audit Logging, Payments, Fees, Notifications, and Biller Integration."
-    });
-
-    options.AddSecurityDefinition("UserRoleHeader", new OpenApiSecurityScheme
-    {
-        Name = "X-User-Role",
-        Type = SecuritySchemeType.ApiKey,
-        In = ParameterLocation.Header,
-        Description = "Caller role: Customer, Agent, Support, or Admin"
-    });
-
-    options.AddSecurityDefinition("UserIdHeader", new OpenApiSecurityScheme
-    {
-        Name = "X-User-Id",
-        Type = SecuritySchemeType.ApiKey,
-        In = ParameterLocation.Header,
-        Description = "Optional caller User GUID"
-    });
-
-    options.AddSecurityRequirement(new OpenApiSecurityRequirement
-    {
-        {
-            new OpenApiSecurityScheme
-            {
-                Reference = new OpenApiReference { Type = ReferenceType.SecurityScheme, Id = "UserRoleHeader" }
-            },
-            Array.Empty<string>()
-        },
-        {
-            new OpenApiSecurityScheme
-            {
-                Reference = new OpenApiReference { Type = ReferenceType.SecurityScheme, Id = "UserIdHeader" }
-            },
-            Array.Empty<string>()
-        }
-    });
-
-    var xmlFile = $"{Assembly.GetExecutingAssembly().GetName().Name}.xml";
-    var xmlPath = Path.Combine(AppContext.BaseDirectory, xmlFile);
-    if (File.Exists(xmlPath))
-    {
-        options.IncludeXmlComments(xmlPath);
-    }
-});
+builder.Services.AddPayLinkSwagger();
 
 builder.Services.AddBillerIntegration(builder.Configuration);
 
@@ -99,6 +48,9 @@ builder.Services.AddScoped<IFeeService, FeeService>();
 
 // Member 4: Notifications (Observer pattern) over a Redis Streams broker; see docs/architecture/ADR-004.
 builder.Services.AddNotifications(builder.Configuration, usePostgres ? connectionString : null);
+
+// Member 3: Reconciliation over the same broker (Publisher in the API, Consumer in reconciliation-worker); see docs/architecture/ADR-005.
+builder.Services.AddReconciliationBroker(builder.Configuration);
 
 builder.Services.AddScoped<IAuditService, AuditService>();
 builder.Services.AddScoped<IAccountsAndWalletService, AccountsAndWalletService>();
@@ -129,12 +81,7 @@ if (usePostgres)
 
 var app = builder.Build();
 
-app.UseSwagger();
-app.UseSwaggerUI(c =>
-{
-    c.SwaggerEndpoint("/swagger/v1/swagger.json", "PayLink API v1");
-    c.RoutePrefix = "swagger";
-});
+app.UsePayLinkSwagger();
 
 // Apply the idempotent SQL migrations before accepting requests when PostgreSQL is configured.
 if (usePostgres)

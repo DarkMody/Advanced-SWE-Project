@@ -1,4 +1,4 @@
-# ElectroCo mock server (API v1)
+# ElectroCo mock server (API v1 and v2)
 
 Mock of the ElectroCo electricity biller for PayLink. REST/JSON, in-memory, no database.
 Amounts are in **EGP (pounds)** for v1. Port comes from `PORT` (default 8080 in Docker).
@@ -17,7 +17,7 @@ docker run --rm -p 8081:8080 electroco-mock
 dotnet test ElectroCo.Mock.Tests
 ```
 
-Compose snippet (see also `../README.md`; the runtime image has no curl, so no container healthcheck):
+Compose snippet (see also `../README.md`; Docker Compose uses the shared TCP/HTTP healthcheck):
 
 ```yaml
   electroco:
@@ -88,7 +88,7 @@ curl localhost:8081/api/v1/payments/PL-1        # 200 PAID  (use false to get 40
 
 - Seed bills are static: paying does not reduce `amountDue`, so load tests can reuse meters.
 - The settlement file uses UTC days; adapt in the Reconciliation job if you decide on Cairo time.
-- v1 code lives only in `Controllers/ElectroCoController.cs` (+ DTOs). ElectroCo v2 (new field names, piasters, signing) should be added beside it as a new controller under `/api/v2`, not by editing v1. These DTOs are separate from PayLink's own DTOs: the ElectroCoAdapter does the mapping.
+- v1 remains available for mock compatibility. The active Phase 2 PayLink integration uses the v2 controller under `/api/v2`; v2-specific DTOs are separate from PayLink DTOs and the ElectroCoAdapter performs the mapping and request signing.
 
 ## API v2 (the Phase 2 change)
 

@@ -37,7 +37,8 @@ public sealed class ObserverAndTemplateTests
 
         var sms = Assert.Single(h.Sms.Sent);
         var push = Assert.Single(h.Push.Sent);
-        foreach (var text in new[] { sms.Body, push.Body })
+        var email = Assert.Single(h.Email.Sent);
+        foreach (var text in new[] { sms.Body, push.Body, email.Body })
         {
             Assert.Contains("350.00", text);
             Assert.Contains("2.50", text);
@@ -91,6 +92,7 @@ public sealed class ObserverAndTemplateTests
 
         Assert.Empty(h.Sms.Sent);
         Assert.Empty(h.Push.Sent);
+        Assert.Empty(h.Email.Sent);
     }
 
     [Fact]
@@ -105,7 +107,26 @@ public sealed class ObserverAndTemplateTests
 
         Assert.Single(h.Sms.Sent);
         Assert.Single(h.Push.Sent);
-        Assert.Equal(2, (await h.ForPaymentAsync(paymentId)).Count);
+        Assert.Single(h.Email.Sent);
+        Assert.Equal(3, (await h.ForPaymentAsync(paymentId)).Count);
+    }
+
+    [Fact]
+    public async Task CustomerWithoutEmail_GetsSmsAndPushOnly()
+    {
+        var h = new NotificationHarness();
+        var registered = await new PayLink.Api.Modules.AccountsAndWallet.AccountsAndWalletService(h.Accounts,
+            new PayLink.Api.Modules.Audit.AuditService(h.Accounts)).RegisterCustomerAsync(
+            new PayLink.Api.Modules.AccountsAndWallet.RegisterCustomerRequest("No Email", "01512345678", "Secret123"));
+        Assert.True(registered.IsSuccess);
+        var paymentId = Guid.NewGuid();
+
+        await h.Subject.NotifyAsync(NotificationHarness.Event(PaymentState.Completed, paymentId, customerAccountId: registered.Value!.AccountId), default);
+
+        var rows = await h.ForPaymentAsync(paymentId);
+        Assert.Equal(2, rows.Count);
+        Assert.DoesNotContain(rows, notification => notification.Channel == NotificationChannels.Email);
+        Assert.Empty(h.Email.Sent);
     }
 
     [Fact]

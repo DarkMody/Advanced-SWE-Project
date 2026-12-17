@@ -17,6 +17,7 @@ internal sealed class NotificationHarness
     public ProviderSwitch SmsOutage { get; } = new(false);
     public MockSmsProvider Sms { get; }
     public MockPushProvider Push { get; }
+    public MockEmailProvider Email { get; }
     public NotificationDelivery Delivery { get; }
     public PaymentEventSubject Subject { get; }
     public InMemoryEventBus Bus { get; }
@@ -26,7 +27,8 @@ internal sealed class NotificationHarness
     {
         Sms = new MockSmsProvider(SmsOutage, Clock, NullLogger<MockSmsProvider>.Instance);
         Push = new MockPushProvider(Clock, NullLogger<MockPushProvider>.Instance);
-        INotificationChannel[] channels = [new SmsChannel(Sms), new PushChannel(Push)];
+        Email = new MockEmailProvider(Clock, NullLogger<MockEmailProvider>.Instance);
+        INotificationChannel[] channels = [new SmsChannel(Sms), new PushChannel(Push), new EmailChannel(Email)];
 
         var settings = new NotificationSettings(Accounts);
         Delivery = new NotificationDelivery(channels, Notifications, Accounts, settings, Clock, NullLogger<NotificationDelivery>.Instance);
@@ -42,8 +44,8 @@ internal sealed class NotificationHarness
         Publisher = new BrokerPaymentEventPublisher(Bus, Clock, NullLogger<BrokerPaymentEventPublisher>.Instance);
     }
 
-    public static PaymentStateChangedEvent Event(PaymentState state, Guid? paymentId = null, string? reason = null) => new(
-        Guid.NewGuid(), paymentId ?? Guid.NewGuid(), "PL-TEST0001", PayLinkTestContext.DemoCustomerAccountId, "ELECTROCO",
+    public static PaymentStateChangedEvent Event(PaymentState state, Guid? paymentId = null, string? reason = null, Guid? customerAccountId = null) => new(
+        Guid.NewGuid(), paymentId ?? Guid.NewGuid(), "PL-TEST0001", customerAccountId ?? PayLinkTestContext.DemoCustomerAccountId, "ELECTROCO",
         state, 350m, 2.50m, 352.50m, reason, DateTime.UtcNow);
 
     public async Task<IReadOnlyList<NotificationRecord>> ForPaymentAsync(Guid paymentId) =>

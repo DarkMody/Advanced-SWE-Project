@@ -50,3 +50,27 @@ The table is appropriate for eight fixed persisted statuses. A GoF State Pattern
 |---|---|---|
 | Fraud rules | Ordered Chain of Responsibility | One combined validator is shorter at first but harder to extend/review; a rules collection needs explicit aggregation and can evaluate checks that should short-circuit. |
 | Payment lifecycle | Enum and transition-table state machine | GoF State objects add classes and persistence mapping for a small fixed lifecycle; direct status assignment scatters and weakens transition validation. |
+
+
+## Structured implementation note (Member 1)
+
+### Problem and code before
+
+Fraud conditions were easy to grow into a single validation method with nested conditions and order-dependent return statements. Payment transitions were also at risk of being scattered as direct status assignments across callbacks, timeout handling, payment processing and reconciliation.
+
+### AI prompt and answer
+
+**Prompt:**
+
+> Act as a backend architect reviewing PayLink's payment domain. Use Chain of Responsibility for the independent fraud rules (blocked account, amount/daily limit, velocity) with explicit short-circuit behavior. For payment lifecycle, model the exact allowed transitions from the project brief, reject every other transition, and ensure stores persist state changes, ledger changes, transition history and audit data atomically. Do not claim the GoF State pattern unless separate polymorphic state objects actually exist. Include tests for rule ordering, invalid transitions, duplicate outcomes and race conditions.
+
+**Answer applied:**
+
+`PayLinkFraudChecks.CreateDefaultChain()` composes independent handlers. `PaymentStatePolicy` defines the persisted lifecycle transition table and both stores enforce it under their operation lock/transaction. Callback, re-query and reconciliation outcomes converge on `PaymentOutcomeHandler` and the same store transition operation.
+
+### Critique and final code
+
+- **Kept:** the ordered handlers make short-circuit behavior explicit and independently testable; the transition table centralizes the allowed lifecycle edges.
+- **Rejected:** treating a mutable enum plus transition table as the GoF State pattern. This is a finite state machine, not a polymorphic state-object implementation, and must not be counted as a separate GoF pattern in the rubric.
+- **Risk recorded:** the fraud chain builder must remain acyclic, and direct SQL writes can bypass application transition validation unless database constraints are added.
+- **Final code:** `src/PayLink.Api/Payments/FraudChecks.cs`, `PaymentState.cs`, `PaymentStatePolicy.cs`, the `MoveAsync` implementations in `src/PayLink.Api/Persistence/`, and the related fraud/payment tests.

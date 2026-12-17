@@ -123,7 +123,7 @@ public sealed partial class InMemoryPayLinkStore : IPayLinkStore
         _users[adminId] = new User { Id = adminId, Role = UserRole.Admin, FullName = "System Admin", PhoneNumber = "01000000001", PasswordHash = "DEMO_HASH_ADMIN", IsActive = true, CreatedAtUtc = now };
         _users[supportId] = new User { Id = supportId, Role = UserRole.Support, FullName = "Support Agent", PhoneNumber = "01000000002", PasswordHash = "DEMO_HASH_SUPPORT", IsActive = true, CreatedAtUtc = now };
         _users[agentUserId] = new User { Id = agentUserId, Role = UserRole.Agent, FullName = "Shop Terminal 01", PhoneNumber = "01000000003", PasswordHash = "DEMO_HASH_AGENT", TerminalCode = "TERM-001", IsActive = true, CreatedAtUtc = now };
-        _users[customerUserId] = new User { Id = customerUserId, Role = UserRole.Customer, FullName = "Sara Demo", PhoneNumber = "01000000004", PasswordHash = "DEMO_HASH_CUSTOMER", IsActive = true, CreatedAtUtc = now };
+        _users[customerUserId] = new User { Id = customerUserId, Role = UserRole.Customer, FullName = "Sara Demo", PhoneNumber = "01000000004", EmailAddress = "sara.demo@paylink.local", PasswordHash = "DEMO_HASH_CUSTOMER", IsActive = true, CreatedAtUtc = now };
 
         var agentAccountId = Guid.Parse("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbb3");
         var customerAccountId = Guid.Parse("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbb4");

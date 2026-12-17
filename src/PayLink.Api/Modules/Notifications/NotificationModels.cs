@@ -5,6 +5,7 @@ public static class NotificationChannels
 {
     public const string Sms = "SMS";
     public const string Push = "Push";
+    public const string Email = "Email";
 }
 
 /// <summary>Status values as stored in Notifications.Status (US-52).</summary>
@@ -50,7 +51,7 @@ public sealed record NotificationAttemptRecord(
     DateTime AttemptedAtUtc);
 
 /// <summary>What a channel has to send. The phone number is looked up at send time and is never put on the broker.</summary>
-public sealed record NotificationMessage(Guid NotificationId, Guid UserId, string? PhoneNumber, string Body);
+public sealed record NotificationMessage(Guid NotificationId, Guid UserId, string? PhoneNumber, string Body, string? EmailAddress = null);
 
 /// <summary>
 /// Result of one delivery attempt. A temporary error (timeout, provider down) is retried;

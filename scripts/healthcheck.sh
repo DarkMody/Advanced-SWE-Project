@@ -6,6 +6,7 @@ set -uo pipefail
 
 API_URL="${API_URL:-http://localhost:${API_PORT:-8080}}"
 WORKER_URL="${WORKER_URL:-http://localhost:${NOTIFICATIONS_PORT:-8084}}"
+RECON_URL="${RECON_URL:-http://localhost:${RECONCILIATION_PORT:-8085}}"
 ELECTROCO_URL="${ELECTROCO_URL:-http://localhost:${ELECTROCO_PORT:-8081}}"
 AQUACO_URL="${AQUACO_URL:-http://localhost:${AQUACO_PORT:-8082}}"
 TOPUPNET_URL="${TOPUPNET_URL:-http://localhost:${TOPUPNET_PORT:-8083}}"
@@ -15,6 +16,7 @@ checks=(
   "api liveness|${API_URL}/health"
   "api database|${API_URL}/health/db"
   "notifications worker|${WORKER_URL}/health"
+  "reconciliation worker|${RECON_URL}/health"
   "ElectroCo mock|${ELECTROCO_URL}/health"
   "AquaCo mock|${AQUACO_URL}/health"
   "TopUpNet mock|${TOPUPNET_URL}/health"
@@ -41,9 +43,9 @@ for check in "${checks[@]}"; do
   name="${check%|*}"
   url="${check#*|}"
   if curl -fsS --max-time 3 -o /dev/null "$url" 2>/dev/null; then
-    printf '  OK    %s\n' "$name"
+    printf '  OK    %s\\n' "$name"
   else
-    printf '  FAIL  %s (%s)\n' "$name" "$url"
+    printf '  FAIL  %s (%s)\\n' "$name" "$url"
     status=1
   fi
 done

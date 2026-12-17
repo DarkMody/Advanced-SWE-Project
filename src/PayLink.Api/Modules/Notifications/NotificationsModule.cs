@@ -49,8 +49,11 @@ public static class NotificationsModule
         services.AddSingleton<ISmsProvider>(sp => sp.GetRequiredService<MockSmsProvider>());
         services.AddSingleton<MockPushProvider>();
         services.AddSingleton<IPushProvider>(sp => sp.GetRequiredService<MockPushProvider>());
+        services.AddSingleton<MockEmailProvider>();
+        services.AddSingleton<IEmailProvider>(sp => sp.GetRequiredService<MockEmailProvider>());
         services.AddNotificationChannel<SmsChannel>();
         services.AddNotificationChannel<PushChannel>();
+        services.AddNotificationChannel<EmailChannel>();
 
         services.AddSingleton<IMessageTemplates, MessageTemplates>();
         services.AddSingleton<NotificationSettings>();

@@ -215,6 +215,28 @@ public class RequeryTests
     }
 
     [Fact]
+    public async Task TopUpNetPendingAfterAllThreeRequeries_BecomesUnknownAndKeepsTheReconciliationPath()
+    {
+        var payment = _payments.Add("TOPUP-PENDING", "TOPUPNET", 50m); // accepted; callback did not arrive
+        payment.NextQueryAt = _clock.Now.AddMinutes(1);
+        _answers["TOPUP-PENDING"] = () => new BillerPaymentResult(BillerOutcome.Pending);
+
+        for (var attempt = 1; attempt <= 3; attempt++)
+        {
+            Assert.NotNull(payment.NextQueryAt);
+            _clock.Now = payment.NextQueryAt!.Value;
+            Assert.Equal(1, await _runner.RunDueAsync(10, CancellationToken.None));
+            Assert.Equal(attempt, payment.QueryAttempts);
+        }
+
+        Assert.Equal(3, _gateway.Queries.Count);
+        Assert.Equal(PaymentStatuses.Unknown, payment.Status);
+        Assert.Null(payment.NextQueryAt);
+        Assert.Equal("No answer after all re-queries.", payment.FailureReason);
+        Assert.Empty(_payments.OutcomeLog); // pending is not a refusal; the wallet hold must not be released
+    }
+
+    [Fact]
     public async Task OneFailingCommand_DoesNotStopTheOthers()
     {
         Unknown("BAD");

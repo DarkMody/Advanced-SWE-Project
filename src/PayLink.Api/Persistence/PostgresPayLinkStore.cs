@@ -111,7 +111,7 @@ public sealed partial class PostgresPayLinkStore(string connectionString) : IPay
         await using var conn = new NpgsqlConnection(connectionString);
         await conn.OpenAsync(ct);
         await using var cmd = new NpgsqlCommand("""
-            SELECT "Id", "Role", "FullName", "PhoneNumber", "PasswordHash", "TerminalCode", "IsActive", "CreatedAtUtc"
+            SELECT "Id", "Role", "FullName", "PhoneNumber", "PasswordHash", "TerminalCode", "IsActive", "CreatedAtUtc", "EmailAddress"
             FROM "Users" WHERE "Id" = @id;
             """, conn);
         cmd.Parameters.AddWithValue("id", userId);
@@ -124,7 +124,7 @@ public sealed partial class PostgresPayLinkStore(string connectionString) : IPay
         await using var conn = new NpgsqlConnection(connectionString);
         await conn.OpenAsync(ct);
         await using var cmd = new NpgsqlCommand("""
-            SELECT "Id", "Role", "FullName", "PhoneNumber", "PasswordHash", "TerminalCode", "IsActive", "CreatedAtUtc"
+            SELECT "Id", "Role", "FullName", "PhoneNumber", "PasswordHash", "TerminalCode", "IsActive", "CreatedAtUtc", "EmailAddress"
             FROM "Users" WHERE "PhoneNumber" = @phone;
             """, conn);
         cmd.Parameters.AddWithValue("phone", phoneNumber);
@@ -137,7 +137,7 @@ public sealed partial class PostgresPayLinkStore(string connectionString) : IPay
         await using var conn = new NpgsqlConnection(connectionString);
         await conn.OpenAsync(ct);
         await using var cmd = new NpgsqlCommand("""
-            SELECT u."Id", u."Role", u."FullName", u."PhoneNumber", u."PasswordHash", u."TerminalCode", u."IsActive", u."CreatedAtUtc",
+            SELECT u."Id", u."Role", u."FullName", u."PhoneNumber", u."PasswordHash", u."TerminalCode", u."IsActive", u."CreatedAtUtc", u."EmailAddress",
                    a."Id", a."UserId", a."Status", a."VerificationLevel", a."CreatedAtUtc", a."UpdatedAtUtc",
                    w."Id", w."AccountId", w."Currency", w."CreatedAtUtc"
             FROM "Accounts" a
@@ -155,19 +155,19 @@ public sealed partial class PostgresPayLinkStore(string connectionString) : IPay
         var user = MapUser(reader, 0);
         var account = new Account
         {
-            Id = reader.GetGuid(8),
-            UserId = reader.GetGuid(9),
-            Status = Enum.Parse<AccountStatus>(reader.GetString(10)),
-            VerificationLevel = Enum.Parse<VerificationLevel>(reader.GetString(11)),
-            CreatedAtUtc = reader.GetDateTime(12),
-            UpdatedAtUtc = reader.GetDateTime(13)
+            Id = reader.GetGuid(9),
+            UserId = reader.GetGuid(10),
+            Status = Enum.Parse<AccountStatus>(reader.GetString(11)),
+            VerificationLevel = Enum.Parse<VerificationLevel>(reader.GetString(12)),
+            CreatedAtUtc = reader.GetDateTime(13),
+            UpdatedAtUtc = reader.GetDateTime(14)
         };
         var wallet = new Wallet
         {
-            Id = reader.GetGuid(14),
-            AccountId = reader.GetGuid(15),
-            Currency = reader.GetString(16).Trim(),
-            CreatedAtUtc = reader.GetDateTime(17)
+            Id = reader.GetGuid(15),
+            AccountId = reader.GetGuid(16),
+            Currency = reader.GetString(17).Trim(),
+            CreatedAtUtc = reader.GetDateTime(18)
         };
         return (user, account, wallet);
     }
@@ -185,8 +185,8 @@ public sealed partial class PostgresPayLinkStore(string connectionString) : IPay
         try
         {
             await using (var userCmd = new NpgsqlCommand("""
-                INSERT INTO "Users" ("Id", "Role", "FullName", "PhoneNumber", "PasswordHash", "TerminalCode", "IsActive", "CreatedAtUtc")
-                VALUES (@id, @role, @fullName, @phone, @passwordHash, @terminalCode, @isActive, @createdAt);
+                INSERT INTO "Users" ("Id", "Role", "FullName", "PhoneNumber", "PasswordHash", "TerminalCode", "IsActive", "CreatedAtUtc", "EmailAddress")
+                VALUES (@id, @role, @fullName, @phone, @passwordHash, @terminalCode, @isActive, @createdAt, @email);
                 """, conn, tx))
             {
                 userCmd.Parameters.AddWithValue("id", user.Id);
@@ -197,6 +197,7 @@ public sealed partial class PostgresPayLinkStore(string connectionString) : IPay
                 userCmd.Parameters.AddWithValue("terminalCode", (object?)user.TerminalCode ?? DBNull.Value);
                 userCmd.Parameters.AddWithValue("isActive", user.IsActive);
                 userCmd.Parameters.AddWithValue("createdAt", user.CreatedAtUtc);
+                userCmd.Parameters.AddWithValue("email", (object?)user.EmailAddress ?? DBNull.Value);
                 await userCmd.ExecuteNonQueryAsync(ct);
             }
 
@@ -2244,7 +2245,8 @@ public sealed partial class PostgresPayLinkStore(string connectionString) : IPay
         PasswordHash = reader.GetString(offset + 4),
         TerminalCode = reader.IsDBNull(offset + 5) ? null : reader.GetString(offset + 5),
         IsActive = reader.GetBoolean(offset + 6),
-        CreatedAtUtc = reader.GetDateTime(offset + 7)
+        CreatedAtUtc = reader.GetDateTime(offset + 7),
+        EmailAddress = reader.IsDBNull(offset + 8) ? null : reader.GetString(offset + 8)
     };
 
     private static LedgerEntry MapLedgerEntry(NpgsqlDataReader reader) => new()

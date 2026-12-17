@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.Hosting;
 using PayLink.Api.Modules.AccountsAndWallet;
 using PayLink.Api.Modules.BillerCatalog;
 
@@ -40,6 +41,72 @@ public sealed class ApiIntegrationTests : IClassFixture<WebApplicationFactory<Pr
     }
 
     [Fact]
+    public async Task Authorization_UsesStoredRoleAndIgnoresCallerSuppliedRole()
+    {
+        using var forgedRole = new HttpRequestMessage(HttpMethod.Get, "/api/v1/admin/reports/daily-totals?date=2026-12-17");
+        forgedRole.Headers.Add("X-User-Role", "Admin");
+        Assert.Equal(HttpStatusCode.Forbidden, (await _client.SendAsync(forgedRole)).StatusCode);
+
+        using var customerClaimingAdmin = new HttpRequestMessage(HttpMethod.Get, "/api/v1/admin/reports/daily-totals?date=2026-12-17");
+        customerClaimingAdmin.Headers.Add("X-User-Id", "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa4");
+        customerClaimingAdmin.Headers.Add("X-User-Role", "Admin");
+        Assert.Equal(HttpStatusCode.Forbidden, (await _client.SendAsync(customerClaimingAdmin)).StatusCode);
+
+        using var adminClaimingCustomer = new HttpRequestMessage(HttpMethod.Get, "/api/v1/admin/reports/daily-totals?date=2026-12-17");
+        adminClaimingCustomer.Headers.Add("X-User-Id", "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa1");
+        adminClaimingCustomer.Headers.Add("X-User-Role", "Customer");
+        Assert.Equal(HttpStatusCode.OK, (await _client.SendAsync(adminClaimingCustomer)).StatusCode);
+    }
+
+    [Fact]
+    public async Task AccountProfileAndWallet_AreVisibleOnlyToOwnerOrSupport()
+    {
+        const string customerAccountId = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbb4";
+        const string customerUserId = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa4";
+        const string agentUserId = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa3";
+        const string supportUserId = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa2";
+
+        Assert.Equal(HttpStatusCode.Unauthorized,
+            (await _client.GetAsync($"/api/v1/accounts/{customerAccountId}")).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized,
+            (await _client.GetAsync($"/api/v1/accounts/{customerAccountId}/wallet")).StatusCode);
+
+        using var ownerProfile = new HttpRequestMessage(HttpMethod.Get, $"/api/v1/accounts/{customerAccountId}");
+        ownerProfile.Headers.Add("X-User-Id", customerUserId);
+        Assert.Equal(HttpStatusCode.OK, (await _client.SendAsync(ownerProfile)).StatusCode);
+
+        using var ownerWallet = new HttpRequestMessage(HttpMethod.Get, $"/api/v1/accounts/{customerAccountId}/wallet");
+        ownerWallet.Headers.Add("X-User-Id", customerUserId);
+        Assert.Equal(HttpStatusCode.OK, (await _client.SendAsync(ownerWallet)).StatusCode);
+
+        using var otherUser = new HttpRequestMessage(HttpMethod.Get, $"/api/v1/accounts/{customerAccountId}/wallet");
+        otherUser.Headers.Add("X-User-Id", agentUserId);
+        otherUser.Headers.Add("X-User-Role", "Admin"); // caller-supplied role must not grant access
+        Assert.Equal(HttpStatusCode.Forbidden, (await _client.SendAsync(otherUser)).StatusCode);
+
+        using var support = new HttpRequestMessage(HttpMethod.Get, $"/api/v1/accounts/{customerAccountId}/wallet");
+        support.Headers.Add("X-User-Id", supportUserId);
+        Assert.Equal(HttpStatusCode.OK, (await _client.SendAsync(support)).StatusCode);
+
+        using var anonymousHistory = new HttpRequestMessage(HttpMethod.Get,
+            $"/api/v1/accounts/{customerAccountId}/wallet/transactions");
+        Assert.Equal(HttpStatusCode.Forbidden, (await _client.SendAsync(anonymousHistory)).StatusCode);
+    }
+
+    [Fact]
+    public async Task DevelopmentIdentityHeader_IsIgnoredOutsideDevelopment()
+    {
+        await using var productionFactory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+            builder.UseEnvironment("Production"));
+        using var productionClient = productionFactory.CreateClient();
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/api/v1/admin/reports/daily-totals?date=2026-12-17");
+        request.Headers.Add("X-User-Id", "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa1");
+        request.Headers.Add("X-User-Role", "Admin");
+
+        Assert.Equal(HttpStatusCode.Forbidden, (await productionClient.SendAsync(request)).StatusCode);
+    }
+
+    [Fact]
     public async Task EndToEndHttpFlow_RegisterTopUpCatalogAndSupport()
     {
         // 1. Register customer
@@ -73,7 +140,8 @@ public sealed class ApiIntegrationTests : IClassFixture<WebApplicationFactory<Pr
         {
             Content = JsonContent.Create(new { reason = "Integration test check" })
         };
-        blockReq.Headers.Add("X-User-Role", "Support");
+        blockReq.Headers.Add("X-User-Id", "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa2");
+        blockReq.Headers.Add("X-User-Role", "Customer"); // ignored; role comes from the seeded user record
         var blockResp = await _client.SendAsync(blockReq);
         Assert.Equal(HttpStatusCode.OK, blockResp.StatusCode);
 
@@ -81,23 +149,25 @@ public sealed class ApiIntegrationTests : IClassFixture<WebApplicationFactory<Pr
         {
             Content = JsonContent.Create(new { reason = "Cleared" })
         };
-        unblockReq.Headers.Add("X-User-Role", "Support");
+        unblockReq.Headers.Add("X-User-Id", "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa2");
+        unblockReq.Headers.Add("X-User-Role", "Customer"); // ignored; role comes from the seeded user record
         var unblockResp = await _client.SendAsync(unblockReq);
         Assert.Equal(HttpStatusCode.OK, unblockResp.StatusCode);
 
         // 5. Admin inspects audit logs and daily totals report (FR-28)
         using var auditReq = new HttpRequestMessage(HttpMethod.Get, $"/api/v1/admin/audit-logs?entityId={profile.AccountId}");
-        auditReq.Headers.Add("X-User-Role", "Admin");
+        auditReq.Headers.Add("X-User-Id", "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa1");
+        auditReq.Headers.Add("X-User-Role", "Customer"); // ignored; role comes from the seeded user record
         var auditResp = await _client.SendAsync(auditReq);
         Assert.Equal(HttpStatusCode.OK, auditResp.StatusCode);
 
         using var dailyReq = new HttpRequestMessage(HttpMethod.Get, "/api/v1/admin/reports/daily-totals?date=2026-12-17");
-        dailyReq.Headers.Add("X-User-Role", "Admin");
+        dailyReq.Headers.Add("X-User-Id", "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa1");
         var dailyResp = await _client.SendAsync(dailyReq);
         Assert.Equal(HttpStatusCode.OK, dailyResp.StatusCode);
 
         using var refundListReq = new HttpRequestMessage(HttpMethod.Get, "/api/v1/support/refund-requests");
-        refundListReq.Headers.Add("X-User-Role", "Support");
+        refundListReq.Headers.Add("X-User-Id", "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa2");
         var refundListResp = await _client.SendAsync(refundListReq);
         Assert.Equal(HttpStatusCode.OK, refundListResp.StatusCode);
     }

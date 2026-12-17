@@ -76,6 +76,7 @@ The callback URL TopUpNet is given is `Billers:TOPUPNET:Extra:CallbackUrl`.
 - `RequeryRunner` (invoker): finds the due payments, creates a command for each, runs them; one failure does not stop the others.
 - `RequeryBackgroundService`: polls every `Requery:PollSeconds` (30).
 - `Confirmed` / `Refused` -> applied through `IPaymentOutcomeHandler`, no more queries. `Pending`, `Unknown`, `NotReached`, `NotFound` -> next attempt, or (after the last) `next_query_at = null`.
+- If a callback-waiting `SentToBiller` payment remains non-final after the third query, the store transitions it to `Unknown` and retains the wallet hold; the payment can then be resolved by callback or reconciliation.
 - **Payment Processing sets `next_query_at`** when a payment becomes Unknown (`RetryPolicy.FirstQueryAt`), and also for a Pending payment that waits for a callback.
 
 ## 5. Reconciliation (FR-26)
@@ -97,21 +98,22 @@ For each biller: fetch its settlement file (one `ISettlementSource` per biller, 
 
 A biller whose file is missing or unreadable is reported (`NO_FILE`, `SETTLEMENT_FETCH_FAILED`) and **no payment is changed** for it.
 
-Endpoints: `GET /api/admin/reconciliation?date=` (the report: summary, per-biller status, items), `POST .../run`, `POST .../items/{id}/review` with `{ "reviewer": "..." }`. `needsReview` = a difference that nothing and nobody has dealt with yet. Add authorization (admin / support) when Accounts exists.
+**Event-driven mode (ADR-005).** With `Reconciliation__Mode=Publisher` (the `api` container) the nightly job and `POST .../run` only put a `ReconciliationRequestedEvent` on the Redis stream `paylink.reconciliation-requests` (`POST` answers 202, or 503 when the broker is down). The `reconciliation-worker` container (`Reconciliation__Mode=Consumer`) runs the comparison, saves the report and publishes a `ReconciliationCompletedEvent`. `Embedded` (default, no Redis) keeps the old in-process behaviour. A repeated request is harmless: the report is replaced and an outcome is applied once.
+
+Endpoints: `GET /api/admin/reconciliation?date=` (the report: summary, per-biller status, items), `POST .../run`, and `POST .../items/{id}/review` with an optional `{ "reason": "..." }` body. Support/Admin may read and review; Admin alone may run. The reviewer name is resolved from the stored user record, not from the request body. `needsReview` = a difference that nothing and nobody has dealt with yet. The application currently uses demo identity headers; this is not production token authentication (see `docs/integration.md`).
 
 ## 6. Wiring (once, in `Program.cs`)
 
 ```csharp
 builder.Services.AddControllers();                                   // callback + reconciliation controllers
 builder.Services.AddBillerIntegration(builder.Configuration);        // adapters, gateway, callbacks, re-query, reconciliation
-// the ports of section 2, implemented by Payment Processing and the data layer:
-// builder.Services.AddScoped<IPaymentOutcomeHandler, ...>();  IUnknownPaymentStore, IBillerCallbackLog, IReconciliationPaymentReader, IReconciliationStore
+// Program.cs binds IPaymentOutcomeHandler and all four store ports to the real payment/persistence modules.
 builder.Services.AddBillerBackgroundJobs(builder.Configuration);     // re-query poller + nightly job (after the ports exist)
 ...
 app.MapControllers();
 ```
 
-`AddBillerIntegration` registers **placeholders** for the five ports (`PortNotImplementedException`: "... is not implemented yet"), so the application starts, also in the Development environment, before the other modules exist. A real implementation registered with `AddScoped<IPaymentOutcomeHandler, ...>()` (before or after `AddBillerIntegration`) replaces the placeholder. Until then `POST /api/callbacks/topupnet` and the reconciliation endpoints answer HTTP 500. Add `AddBillerBackgroundJobs` only after all five ports are implemented.
+`AddBillerIntegration` registers fallback **placeholders** for the five ports so the integration module can be tested in isolation. The production composition root in `Program.cs` registers the real store-backed implementations and `PaymentOutcomeHandler` after the fallback registrations; `TryAdd` preserves those real registrations. The API therefore uses real persistence for TopUpNet callbacks, re-query and reconciliation. `AddBillerBackgroundJobs` is registered only after those ports are wired.
 
 Docker Compose environment variables use `__`, e.g. `Billers__ELECTROCO__BaseUrl: http://electroco:8080`, `Billers__TOPUPNET__Extra__CallbackUrl: http://api:8080/api/callbacks/topupnet`.
 

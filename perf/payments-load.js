@@ -36,6 +36,7 @@ const walletsChecked = new Counter('wallets_checked');
 const negativeBalances = new Counter('negative_balances');
 const doubleCharges = new Counter('double_charges');
 const stuckHolds = new Counter('stuck_holds');
+const missingCharges = new Counter('missing_charges');
 
 export const options = {
   setupTimeout: '10m',
@@ -61,8 +62,22 @@ export const options = {
     negative_balances: ['count==0'],
     double_charges: ['count==0'],
     stuck_holds: ['count==0'],
+    missing_charges: ['count==0'],
   },
 };
+
+function durationSeconds(value) {
+  const match = /^(\d+)(ms|s|m|h)$/.exec(String(value).trim());
+  if (!match) throw new Error(`Unsupported DURATION '${value}'. Use a value such as 60s or 1m.`);
+  const amount = Number(match[1]);
+  switch (match[2]) {
+    case 'ms': return amount / 1000;
+    case 's': return amount;
+    case 'm': return amount * 60;
+    case 'h': return amount * 3600;
+    default: throw new Error(`Unsupported DURATION '${value}'.`);
+  }
+}
 
 function batches(items, size) {
   const out = [];
@@ -99,7 +114,14 @@ export function setup() {
   if (customers.length < CUSTOMERS) {
     throw new Error(`Only ${customers.length} of ${CUSTOMERS} customers could be created; check the API.`);
   }
-  return { customers, runId: `${Date.now()}` };
+  // constant-arrival-rate assigns global iteration indexes round-robin to customer wallets.
+  // Record the planned unique payment count per wallet so teardown can detect an extra full charge,
+  // not merely a spend that happens to be a multiple of the bill + fee.
+  const plannedIterations = Math.ceil(RATE * durationSeconds(DURATION));
+  const expectedPaymentsByCustomer = Array(CUSTOMERS).fill(0);
+  for (let i = 0; i < plannedIterations; i++) expectedPaymentsByCustomer[i % CUSTOMERS]++;
+
+  return { customers, expectedPaymentsByCustomer, runId: `${Date.now()}` };
 }
 
 function payRequest(customer, key) {
@@ -121,30 +143,40 @@ export default function (data) {
   check(response, { 'payment answered 200 Completed': () => completed });
 
   // Hard case 1 under load: the same request again returns the first payment, not a second one.
-  if (completed && n % 50 === 0) {
-    const again = payRequest(customer, key);
-    duplicatesReturnedSame.add(again.status === 200 && again.json('paymentReference') === response.json('paymentReference'));
+  if (n % 50 === 0) {
+    if (!completed) {
+      // A duplicate replay is only meaningful after a completed first request; count a failed first
+      // request as a failed sample rather than silently excluding it from the threshold.
+      duplicatesReturnedSame.add(false);
+    } else {
+      const again = payRequest(customer, key);
+      duplicatesReturnedSame.add(again.status === 200 && again.json('paymentReference') === response.json('paymentReference'));
+    }
   }
 }
 
 export function teardown(data) {
   const unit = AMOUNT + FEE;
-  for (const chunk of batches(data.customers, 50)) {
+  for (const [chunkIndex, chunk] of batches(data.customers, 50).entries()) {
     const wallets = http.batch(chunk.map((c) => ({
       method: 'GET',
       url: `${BASE}/api/v1/accounts/${c.accountId}/wallet`,
       params: { headers: { 'X-User-Id': c.userId }, tags: { name: 'verify' } },
     })));
-    for (const w of wallets) {
+    for (const [offset, w] of wallets.entries()) {
       if (w.status !== 200) continue;
       walletsChecked.add(1);
       const available = Number(w.json('availableBalance'));
       const held = Number(w.json('heldBalance'));
       if (available < 0) negativeBalances.add(1);
       if (held !== 0) stuckHolds.add(1);
-      // Every completed payment takes exactly 7.50: the spent amount must be a whole number of payments, and not
-      // more than the payments that were sent to this customer.
+      // Compare the final spend to this wallet's exact planned payment count. A double charge can
+      // still be a clean multiple of 7.50, so testing divisibility alone is insufficient.
       const spent = Math.round((TOP_UP - available) * 100) / 100;
+      const customerIndex = chunkIndex * 50 + offset;
+      const expectedSpent = data.expectedPaymentsByCustomer[customerIndex] * unit;
+      if (spent > expectedSpent + 0.01) doubleCharges.add(1);
+      if (spent < expectedSpent - 0.01) missingCharges.add(1);
       const payments = spent / unit;
       if (!Number.isInteger(Math.round(payments * 100) / 100) || spent < 0) doubleCharges.add(1);
     }
@@ -162,7 +194,7 @@ export function handleSummary(data) {
     `dropped iterations:   ${get('dropped_iterations', 'count') || 0}`,
     `completed:            ${(get('payments_completed', 'rate') * 100).toFixed(2)} %`,
     `pay latency:          p50 ${pay('med').toFixed(0)} ms, p95 ${pay('p(95)').toFixed(0)} ms, p99 ${pay('p(99)').toFixed(0)} ms, max ${pay('max').toFixed(0)} ms`,
-    `wallets verified:     ${get('wallets_checked', 'count')} (negative: ${get('negative_balances', 'count') || 0}, double charges: ${get('double_charges', 'count') || 0}, stuck holds: ${get('stuck_holds', 'count') || 0})`,
+    `wallets verified:     ${get('wallets_checked', 'count')} (negative: ${get('negative_balances', 'count') || 0}, double charges: ${get('double_charges', 'count') || 0}, missing charges: ${get('missing_charges', 'count') || 0}, stuck holds: ${get('stuck_holds', 'count') || 0})`,
     '',
   ];
   return {

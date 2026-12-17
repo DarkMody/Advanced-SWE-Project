@@ -1,4 +1,4 @@
--- Migration 005: Customer Refund Requests (FR-27)
+-- Migration 006: Customer Refund Requests (FR-27)
 
 CREATE TABLE IF NOT EXISTS "RefundRequests" (
     "Id" UUID PRIMARY KEY,
@@ -20,3 +20,4 @@ CREATE INDEX IF NOT EXISTS "IX_RefundRequests_Status_CreatedAtUtc"
 CREATE UNIQUE INDEX IF NOT EXISTS "UQ_RefundRequests_PaymentId_Pending"
     ON "RefundRequests" ("PaymentId")
     WHERE "Status" = 'Pending';
+

@@ -58,11 +58,29 @@ public static class BillerIntegrationModule
         return services;
     }
 
+    /// <summary>
+    /// Event-driven reconciliation (ADR-005). <c>Reconciliation:Mode</c> = Embedded (default) | Publisher (API: requests go to the broker)
+    /// | Consumer (reconciliation-worker: reads requests and runs them). Publisher and Consumer need <c>Redis:ConnectionString</c>
+    /// and the broker registered by AddNotifications. Call it once in Program.cs.
+    /// </summary>
+    public static IServiceCollection AddReconciliationBroker(this IServiceCollection services, IConfiguration configuration)
+    {
+        var options = configuration.GetSection("Reconciliation").Get<ReconciliationOptions>() ?? new ReconciliationOptions();
+        if (options.Mode != ReconciliationMode.Embedded && string.IsNullOrWhiteSpace(configuration["Redis:ConnectionString"]))
+            throw new InvalidOperationException($"Reconciliation:Mode '{options.Mode}' needs Redis:ConnectionString (an in-process broker cannot connect two containers).");
+
+        services.TryAddSingleton(options);
+        services.TryAddSingleton<IReconciliationRequestPublisher, BrokerReconciliationRequestPublisher>();
+        if (options.Mode == ReconciliationMode.Consumer)
+            services.AddHostedService<ReconciliationWorker>();
+        return services;
+    }
+
     /// <summary>Starts the re-query poller and the nightly reconciliation. Call it once the ports are implemented, or the app fails when they first run.</summary>
     public static IServiceCollection AddBillerBackgroundJobs(this IServiceCollection services, IConfiguration configuration)
     {
         services.AddSingleton(configuration.GetSection("Requery").Get<RequeryOptions>() ?? new RequeryOptions());
-        services.AddSingleton(configuration.GetSection("Reconciliation").Get<ReconciliationOptions>() ?? new ReconciliationOptions());
+        services.TryAddSingleton(configuration.GetSection("Reconciliation").Get<ReconciliationOptions>() ?? new ReconciliationOptions());
         services.AddHostedService<RequeryBackgroundService>();
         services.AddHostedService<ReconciliationBackgroundService>();
         return services;

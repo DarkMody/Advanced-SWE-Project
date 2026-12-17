@@ -23,7 +23,7 @@ else Timeout followed by Retry/Callback Refusal
     Biller --x BillerInt : No response (Timeout)
     BillerInt --> Payment : Timeout
     note over Payment : State: Unknown (Funds remain held)
-    
+
     BillerInt -> Biller : Re-query payment status
     Biller --> BillerInt : Refused / Not received
     BillerInt --> Payment : Confirmed failure

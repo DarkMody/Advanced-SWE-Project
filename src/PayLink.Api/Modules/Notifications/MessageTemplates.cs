@@ -23,16 +23,22 @@ public sealed class MessageTemplates : IMessageTemplates
             "PayLink: your payment of {Total} EGP to {Biller} was successful (bill {Amount} + fee {Fee}). Ref {Reference}.",
         [(NotificationEventTypes.PaymentCompleted, NotificationChannels.Push)] =
             "Payment successful: {Amount} EGP to {Biller}, fee {Fee} EGP, total {Total} EGP. Ref {Reference}.",
+        [(NotificationEventTypes.PaymentCompleted, NotificationChannels.Email)] =
+            "PayLink payment successful. Amount: {Amount} EGP; biller: {Biller}; fee: {Fee} EGP; total: {Total} EGP; reference: {Reference}.",
 
         [(NotificationEventTypes.PaymentFailed, NotificationChannels.Sms)] =
             "PayLink: your payment to {Biller} failed. Reason: {Reason} Your {Total} EGP is back in your wallet. Ref {Reference}.",
         [(NotificationEventTypes.PaymentFailed, NotificationChannels.Push)] =
             "Payment failed. Reason: {Reason} Your {Total} EGP is back in your wallet. Ref {Reference}.",
+        [(NotificationEventTypes.PaymentFailed, NotificationChannels.Email)] =
+            "Your PayLink payment to {Biller} failed. Reason: {Reason} The {Total} EGP hold was released to your wallet. Reference: {Reference}.",
 
         [(NotificationEventTypes.PaymentRejected, NotificationChannels.Sms)] =
             "PayLink: your payment to {Biller} was not accepted. Reason: {Reason} No money was taken. Ref {Reference}.",
         [(NotificationEventTypes.PaymentRejected, NotificationChannels.Push)] =
             "Payment not accepted. Reason: {Reason} No money was taken. Ref {Reference}.",
+        [(NotificationEventTypes.PaymentRejected, NotificationChannels.Email)] =
+            "Your PayLink payment to {Biller} was not accepted. Reason: {Reason} No money was taken. Reference: {Reference}.",
 
         // Unknown: push only, so the customer is not alarmed by an SMS and does not pay twice.
         [(NotificationEventTypes.PaymentProcessing, NotificationChannels.Push)] =

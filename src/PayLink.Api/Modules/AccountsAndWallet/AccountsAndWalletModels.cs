@@ -44,6 +44,7 @@ public sealed record User
     public UserRole Role { get; init; }
     public required string FullName { get; init; }
     public required string PhoneNumber { get; init; }
+    public string? EmailAddress { get; init; }
     public required string PasswordHash { get; init; }
     public string? TerminalCode { get; init; }
     public bool IsActive { get; init; } = true;
@@ -121,7 +122,8 @@ public sealed record AccountProfileResponse(
 public sealed record RegisterCustomerRequest(
     string FullName,
     string PhoneNumber,
-    string Password);
+    string Password,
+    string? EmailAddress = null);
 
 public sealed record UpgradeVerificationRequest(
     string Reason);

@@ -1,3 +1,4 @@
+using System.Net.Mail;
 using System.Security.Cryptography;
 using System.Text;
 using PayLink.Api.Modules.Audit;
@@ -26,6 +27,11 @@ public sealed class AccountsAndWalletService(IPayLinkStore store, IAuditService 
         }
 
         var normalizedPhone = request.PhoneNumber.Trim();
+        var normalizedEmail = string.IsNullOrWhiteSpace(request.EmailAddress) ? null : request.EmailAddress.Trim().ToLowerInvariant();
+        if (normalizedEmail is not null && !IsValidEmail(normalizedEmail))
+        {
+            return OperationResult<AccountProfileResponse>.Fail("ValidationError", "EmailAddress must be a valid email address.", 400);
+        }
         var now = DateTime.UtcNow;
         var user = new User
         {
@@ -33,6 +39,7 @@ public sealed class AccountsAndWalletService(IPayLinkStore store, IAuditService 
             Role = UserRole.Customer,
             FullName = request.FullName.Trim(),
             PhoneNumber = normalizedPhone,
+            EmailAddress = normalizedEmail,
             PasswordHash = HashPassword(request.Password),
             IsActive = true,
             CreatedAtUtc = now
@@ -180,7 +187,7 @@ public sealed class AccountsAndWalletService(IPayLinkStore store, IAuditService 
 
         var isStaff = string.Equals(actor.Role, "Admin", StringComparison.OrdinalIgnoreCase) ||
                       string.Equals(actor.Role, "Support", StringComparison.OrdinalIgnoreCase);
-        if (!isStaff && actor.UserId.HasValue && actor.UserId.Value != bundle.Value.Account.UserId)
+        if (!isStaff && (!actor.UserId.HasValue || actor.UserId.Value != bundle.Value.Account.UserId))
         {
             await auditService.RecordAsync(
                 actor,
@@ -311,6 +318,21 @@ public sealed class AccountsAndWalletService(IPayLinkStore store, IAuditService 
             return Task.FromResult(OperationResult<WalletBalance>.Fail("InvalidAmount", "Refund amount must be positive.", 400));
         }
         return store.RefundCompletedPaymentAtomicAsync(request, actor, DateTime.UtcNow, ct);
+    }
+
+    private static bool IsValidEmail(string email)
+    {
+        if (email.Length > 254 || email.Any(char.IsWhiteSpace))
+            return false;
+        try
+        {
+            var parsed = new MailAddress(email);
+            return string.Equals(parsed.Address, email, StringComparison.OrdinalIgnoreCase);
+        }
+        catch (FormatException)
+        {
+            return false;
+        }
     }
 
     private static string HashPassword(string password)
