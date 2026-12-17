@@ -1,7 +1,8 @@
-# PayLink – Requirements Pack (Part A)
+# PayLink – Requirements Pack
 
-> Author: Member 1 (Requirements Part A). Member 2 merges this file with Part B into `docs/requirements.md`.
-> Covers: Problem Summary, Stakeholders, User Stories for FR-1 → FR-25, Non-Functional Requirements, Ambiguities & Decisions (FR-15 → FR-25).
+> **Status:** merged final version (Part A + Part B), 17 December 2026.
+> **Authors:** Member 1 (Part A: problem summary, stakeholders, FR-1 → FR-14, Docker skeleton) and Member 2 (Part B: FR-15 → FR-28, non-functional requirements, ambiguities and decisions, merge).
+> **Contents:** 1 Problem Summary · 2 Stakeholders · 3 User Stories (FR-1 → FR-28) · 4 Traceability · 5 Non-Functional Requirements · 6 Ambiguities & Decisions · 7 Open decisions to close.
 
 ## 1. Problem Summary
 
@@ -33,7 +34,7 @@ Business numbers (limits, fees, timeouts, retries) are fixed by the brief and mu
 | Development team and TAs | Build and grade the system | Clean modular design, tests, CI/CD |
 | Notification providers (SMS, email, push) | External services | Messages sent; failures must not break payments |
 
-## 3. User Stories (FR-1 → FR-25)
+## 3. User Stories (FR-1 → FR-28)
 
 Format: *As a … I want … so that …*. Acceptance criteria are Given / When / Then.
 Priority follows the brief (Must / Should / Could).
@@ -453,6 +454,85 @@ As an auditor or manager, I want the audit log to be tamper-proof, searchable an
 - **Given** an audit record, **When** it is saved, **Then** it never contains passwords, tokens or full card numbers, and phone or meter numbers are partly masked.
 - **Given** timestamps in audit records, **When** they are stored, **Then** they are in UTC with milliseconds and shown in Cairo time to users.
 
+### US-62 – Produce the daily reconciliation report (FR-26) · **Should**
+As a support employee, I want PayLink to compare each biller's settlement file with our own payment records every night so that differences are found before they become losses.
+
+- **Given** a biller's settlement file for a business day (Cairo time) is available, **When** the nightly reconciliation runs, **Then** every payment in the file is compared with the PayLink payment that has the same reference, and one report is produced for that biller and that day.
+- **Given** a payment is in the file and PayLink has it as Completed with the same amount, **When** they are compared, **Then** it is counted as Matched.
+- **Given** PayLink has a payment as Completed (created inside the period the file covers) that is not in the settlement file, **When** they are compared, **Then** it is flagged "missing at biller".
+- **Given** a payment is in the file with a different amount than PayLink's record, **When** they are compared, **Then** it is flagged "amount mismatch" and both amounts are shown.
+- **Given** a payment is in the file but PayLink has no payment with that reference, **When** they are compared, **Then** it is flagged "unknown to PayLink".
+- **Given** the report is produced, **When** it is opened, **Then** it shows, per biller and day, the number and total amount of payments in the file and in PayLink's records, the number matched, and the number and list of each kind of difference.
+
+### US-63 – Settle Unknown payments from the settlement file (FR-26) · **Should**
+As the business, I want payments stuck in Unknown to be resolved by the settlement file so that no customer's money stays held forever and no payment is refunded while the biller may still have received it.
+
+- **Given** a payment in Unknown and the settlement file lists it as paid, **When** reconciliation runs, **Then** the payment becomes Completed, fee income and any agent commission are credited, and the customer is notified (FR-22).
+- **Given** a payment in Unknown that was created inside the period covered by the file and the file does not list it, **When** reconciliation runs, **Then** the payment becomes Failed, the hold is released and the payment becomes Refunded, because the system is now sure the biller did not receive it.
+- **Given** a payment in Unknown that was created after the file's cut-off time, **When** reconciliation runs, **Then** it stays Unknown and is considered again with the next file.
+- **Given** a payment is changed by reconciliation, **When** its history is shown, **Then** the transition reason says "reconciliation" and the audit record shows the actor as system.
+
+### US-64 – Flag differences for support instead of fixing money silently (FR-26) · **Should**
+As a support employee, I want every difference that is not an Unknown payment flagged for my review so that no money is moved automatically on a wrong assumption.
+
+- **Given** the settlement file lists a payment that PayLink has as Failed or Refunded, **When** reconciliation runs, **Then** the difference is flagged in the report, the payment is marked as flagged with a note, its state does not change and no ledger entry is created.
+- **Given** a flagged payment, **When** support opens its history (US-42), **Then** the flagged difference and the report date are shown.
+- **Given** a report with flagged items, **When** a support employee opens it, **Then** each item shows the payment reference, biller, PayLink amount and state, the biller's amount and status, and whether it was reviewed.
+- **Given** a flagged item, **When** support marks it as reviewed with a note, **Then** the note, who and when are saved with an audit record, and no money moves.
+
+### US-65 – Reconciliation is safe, repeatable and protected (FR-26) · **Should**
+As PayLink, I want reconciliation to be safe to repeat, to reject bad files and to be restricted so that the report can be trusted.
+
+- **Given** the same settlement file is processed twice, **When** the second run finishes, **Then** the report is the same, and there are no duplicate flags, transitions, ledger entries or notifications.
+- **Given** a file that is malformed (wrong header, invalid amount, duplicate payment references, unknown biller), **When** it is received, **Then** the whole file is rejected with a clear error and nothing is changed.
+- **Given** no settlement file arrives for a biller and day, **When** the nightly run finishes, **Then** the report shows "file not received" for that biller, and no Unknown payment is changed.
+- **Given** reconciliation runs, **When** it processes a large file, **Then** it runs in the background through the message broker or event bus and does not slow down payments.
+- **Given** a user who is not support or admin, **When** they try to upload a file, start a run or open a report, **Then** the request is rejected.
+- **Given** a run finishes, **When** the report is saved, **Then** an audit record shows who or what started it, the biller, the day and the counts.
+- **Given** amounts in the file and in PayLink, **When** they are compared, **Then** they are compared as exact decimals.
+
+### US-66 – Request a refund for a completed payment (FR-27) · **Could**
+As a customer, I want to ask for a refund of a completed payment so that I can get my money back when something went wrong.
+
+- **Given** one of my payments is Completed, **When** I send a refund request with a reason, **Then** a request in state Pending is created, I am told that support must approve it, and the payment stays Completed.
+- **Given** a payment that is not Completed (Failed, Unknown, Rejected, Refunded or still in progress), or a payment of another customer, **When** I request a refund, **Then** it is rejected with a clear reason; failed payments are refunded automatically (US-20).
+- **Given** a payment that already has a Pending or Approved refund request, **When** I request a refund again, **Then** it is rejected.
+- **Given** a payment completed longer ago than the allowed period, **When** I request a refund, **Then** it is rejected and the reason states the period.
+
+### US-67 – Support approves or rejects a refund request (FR-27) · **Could**
+As a support employee, I want to approve or reject refund requests with a reason so that refunds are always a human decision.
+
+- **Given** a Pending refund request, **When** support approves it with a reason, **Then** the customer's wallet is credited with the refund amount through a ledger entry of type Refund, the request becomes Approved, and the payment history shows the refund.
+- **Given** a Pending refund request, **When** support rejects it with a reason, **Then** the request becomes Rejected, no money moves, and the customer is told the reason.
+- **Given** the customer's account is blocked, **When** a refund is approved, **Then** the money is credited normally (see US-46).
+- **Given** a user who is not support or admin, **When** they try to approve or reject, **Then** the request is rejected.
+
+### US-68 – Refunds are safe and traceable (FR-27) · **Could**
+As PayLink, I want refunds to be paid at most once and fully recorded so that a refund can never become a second loss.
+
+- **Given** two approvals of the same request arrive at the same moment or one after the other, **When** they are processed, **Then** the wallet is credited once.
+- **Given** a payment, **When** refunds are approved, **Then** the total refunded never exceeds the amount charged for that payment.
+- **Given** a refund is approved, **When** the payment is read, **Then** its state is still Completed: Completed is final and no new transition is created in the life cycle of section 2.5.
+- **Given** a refund request, approval or rejection, **When** it happens, **Then** an audit record shows who, when, why and the amount, and the Refund ledger entry has its own audit record.
+- **Given** a refund is approved or rejected, **When** the decision is saved, **Then** the customer receives an SMS and a push message (FR-22).
+
+### US-69 – View daily totals (FR-28) · **Could**
+As an admin, I want to see the totals of a day so that I can follow how the business is doing.
+
+- **Given** an admin selects a date, **When** the daily totals are requested, **Then** the response shows the number and total amount of Completed payments, the total service fees earned, the total commissions paid, and the number of failed payments per biller.
+- **Given** an admin does not select a date, **When** the daily totals are requested, **Then** today (Cairo time) so far is shown.
+- **Given** a day with no payments, **When** the daily totals are requested, **Then** all values are zero and no error is returned.
+- **Given** a user who is not an admin, **When** they request daily totals, **Then** the request is rejected.
+
+### US-70 – Daily totals are correct and consistent (FR-28) · **Could**
+As an admin or auditor, I want the daily totals to agree with the ledger so that I can trust them.
+
+- **Given** a day, **When** the totals are calculated, **Then** fees earned equal the sum of the FeeIncome ledger entries of that day, and commissions paid equal the sum of the AgentCommission entries of that day.
+- **Given** a payment that ended Failed and was later Refunded, **When** failures per biller are counted, **Then** it is counted as one failure; Unknown and Rejected payments are shown separately and are not counted as failures.
+- **Given** the day boundaries, **When** the totals are calculated, **Then** the day runs from 00:00 to 23:59:59 Cairo time and a payment belongs to the day it reached its final state.
+- **Given** a promotion period with fee 0, **When** the totals are calculated, **Then** those payments add 0 to the fees earned.
+- **Given** all amounts, **When** they are calculated and returned, **Then** they are exact decimals in EGP with 2 decimals.
+
 ---
 
 ## 4. Traceability
@@ -484,6 +564,9 @@ As an auditor or manager, I want the audit log to be tamper-proof, searchable an
 | FR-23 | Should | US-52, US-53, US-54 |
 | FR-24 | Should | US-55, US-56, US-57 |
 | FR-25 | Must | US-58, US-59, US-60, US-61 |
+| FR-26 | Should | US-62, US-63, US-64, US-65 |
+| FR-27 | Could | US-66, US-67, US-68 |
+| FR-28 | Could | US-69, US-70 |
 
 ## 5. Non-Functional Requirements
 
@@ -500,7 +583,7 @@ Six measurable requirements taken from the quality table in section 3.3 of the b
 
 > The error rate below 1% in NFR-2 is a team choice. The brief fixes only the 100 payments per second target.
 
-## 6. Ambiguities & Decisions (FR-15 → FR-25)
+## 6. Ambiguities & Decisions
 
 **Status:** *Decided* = the team decided or accepted it explicitly. *Assumed* = written into the stories as an assumption but not confirmed yet. *Open* = no decision yet.
 
@@ -550,5 +633,45 @@ Six measurable requirements taken from the quality table in section 3.3 of the b
 | 42 | FR-25, US-61 | Who can read the audit log? | Admin only. | **Open** (proposed) |
 | 43 | FR-25, US-61 | Protection against tampering (for example a hash chain)? | Append-only is enough; a hash chain is a Could. | **Open** (proposed) |
 | 44 | FR-25 | How long are audit records kept? | Never deleted within the project. | **Open** (proposed) |
+| 45 | FR-26, US-62 | What is the format of the settlement file? | The brief only says "a list of every payment received". Proposed: CSV with a header line and the columns payment reference, biller reference, amount, currency, paid-at (UTC) and status. The mock billers produce it. | Assumed |
+| 46 | FR-26, US-62 | Which field links a settlement line to a PayLink payment? | The PayLink payment reference that was sent to the biller; the biller reference is a second key. | Assumed |
+| 47 | FR-26, US-63 | Which period does a settlement file cover, and what happens to payments after its cut-off? | One Cairo day (00:00 to 23:59:59). Payments created after the cut-off wait for the next file. | Assumed |
+| 48 | FR-26, US-63, US-64 | What may reconciliation change automatically? | Only Unknown payments (brief, section 2.5: Unknown becomes Completed or Failed through reconciliation). Every other difference, including hard case 7 (file lists a payment PayLink has as Failed), is flagged for support and moves no money. | Decided (brief) |
+| 49 | FR-26, US-62 | When does reconciliation run, and can it be started by hand? | Nightly at a time kept in configuration (for example 02:00 Cairo time), and manually by support or admin for one biller and one day. | Assumed |
+| 50 | FR-26, US-62 | Which billers have a settlement file? | ElectroCo, AquaCo and TopUpNet. NetCo (optional) would use its result file of the next morning in the same way. | Assumed |
+| 51 | FR-26, US-65 | Who can upload, run and read reconciliation reports? | Support and admin. | Assumed |
+| 52 | FR-27 | Is FR-27 (refund of a completed payment) implemented? | It is a Could. Proposed: write the stories and, if time is short, document it in the final report as out of scope. If it is built, it follows US-66 to US-68. | **Open** |
+| 53 | FR-27, US-68 | Section 2.5 makes Completed final and has no Completed → Refunded transition. How is a refund of a completed payment shown? | As a refund request plus a Refund ledger entry. The payment state stays Completed. | Assumed |
+| 54 | FR-27, US-66 | How long after completion can a customer ask for a refund? | Proposed: 30 days, kept in configuration. The brief says nothing. | **Open** |
+| 55 | FR-27, US-67 | How much is refunded, and who bears the cost? | Proposed: the full amount charged (amount + fee) and PayLink bears the cost. Reversing the fee income and the agent commission, and recovering the money from the biller, are out of scope. | **Open** |
+| 56 | FR-27, US-66 | Are partial refunds possible? | No: one full refund per payment. | Assumed |
+| 57 | FR-28, US-69, US-70 | To which day does a payment belong in the daily totals? | The Cairo day in which it reached its final state. | Assumed |
+| 58 | FR-28, US-70 | What counts as a failure? | Payments that ended Failed, including those later Refunded. Unknown and Rejected are shown separately. | Assumed |
+| 59 | FR-28, US-69 | Who can see the daily totals, and is a screen needed? | Admin only. The brief marks the UI as optional, so a backend endpoint is enough. | Decided (brief) |
+| 60 | FR-1, US-01 | Which phone numbers and passwords are accepted? | The Egyptian mobile number is the login id (11 digits, 01 followed by 0, 1, 2 or 5; a +20 prefix is normalised) and is unique. Password: at least 8 characters. Added during the merge. | Assumed |
+| 61 | FR-1, FR-2 | How is the caller identified in this project? | The brief mentions a login (section 2.2) but gives no authentication requirement. The team review of the current build found no real login: the role is read from a request header. This must be written in the final report as a known security limitation and not presented as secure authentication. | Assumed (confirm) |
+| 62 | FR-2, US-03 | Who upgrades an account to Verified, and how? | A simulated verification approved by an admin; there is no real ID check. Added during the merge. | Assumed |
+| 63 | FR-4, US-06, US-07 | What are the top-up amounts, and how does the simulated card behave? | No real card gateway. Minimum and maximum top-up amounts are kept in configuration; top-ups do not count toward the daily payment limit. The values are not fixed yet. | **Open** |
+| 64 | FR-8, US-13 | Is the amount shown in the inquiry guaranteed until the payment? | No. The biller is asked again when the payment is made; if the amount changed, the payment is not accepted and the customer makes a new inquiry. | Assumed |
+| 65 | FR-9, US-15 | Can a customer pay less or more than the bill? | The customer pays the bill amount shown. AquaCo refuses more than the bill; paying less is not supported. | Assumed |
+| 66 | FR-10, US-17 | What is the scope and life of an idempotency key? | One key is unique per customer account and is kept for the whole project. The same key with a different request is a conflict. | Decided (design) |
+| 67 | FR-13, US-20, US-22 | Is an Unknown payment ever refunded automatically? | No (brief, section 2.5). Money returns only when a re-query, a callback or reconciliation shows that the biller did not receive the payment. | Decided (brief) |
+| 68 | FR-14, US-23 | How does PayLink trust a TopUpNet callback? | The brief gives no rule. Proposed: a shared secret or signature in the callback, and a callback with an unknown reference is rejected and logged. | **Open** |
 
-> FR-26 → FR-28 continue numbering from **US-62**.
+> Rows 45 → 68 were added in the merge: 45 → 59 cover FR-26 → FR-28, and 60 → 68 close gaps found in FR-1 → FR-14.
+
+## 7. Open decisions to close before the final tag
+
+These are the rows of section 6 marked **Open**. Each one needs a decision from the team; write the decision in the table and change the status to *Decided*.
+
+| Row | Question | Why it matters | Proposed owner |
+|---|---|---|---|
+| 4 | Are promotion dates inclusive? | Changes which payments get fee 0 on the first and last day (Fees). | Fees and Commissions |
+| 5 | Whose wallet is charged when an agent pays? | Changes the payment flow, the ledger entries and the commission rule (US-33, US-34). | Payment Processing |
+| 40 → 44 | Audit design: separate table, which reads are audited, who reads, tamper protection, retention | Needed for NFR-5 and the audit endpoint. | Accounts and Wallet |
+| 52 | Is FR-27 built or documented as out of scope? | Decide this first; rows 54 and 55 only matter if it is built. | Whole team |
+| 54, 55 | Refund period and refund amount | Only if FR-27 is built. | Accounts and Wallet |
+| 63 | Top-up minimum and maximum | Needed for the top-up validation tests. | Accounts and Wallet |
+| 68 | How a TopUpNet callback is authenticated | Needed for the callback endpoint and hard case 6. | Biller Integration |
+
+Rows marked *Assumed* are written into the stories but not confirmed. Confirm them in the same meeting.
