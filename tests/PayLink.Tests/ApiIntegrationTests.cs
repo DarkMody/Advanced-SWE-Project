@@ -85,10 +85,20 @@ public sealed class ApiIntegrationTests : IClassFixture<WebApplicationFactory<Pr
         var unblockResp = await _client.SendAsync(unblockReq);
         Assert.Equal(HttpStatusCode.OK, unblockResp.StatusCode);
 
-        // 5. Admin inspects audit logs
+        // 5. Admin inspects audit logs and daily totals report (FR-28)
         using var auditReq = new HttpRequestMessage(HttpMethod.Get, $"/api/v1/admin/audit-logs?entityId={profile.AccountId}");
         auditReq.Headers.Add("X-User-Role", "Admin");
         var auditResp = await _client.SendAsync(auditReq);
         Assert.Equal(HttpStatusCode.OK, auditResp.StatusCode);
+
+        using var dailyReq = new HttpRequestMessage(HttpMethod.Get, "/api/v1/admin/reports/daily-totals?date=2026-12-17");
+        dailyReq.Headers.Add("X-User-Role", "Admin");
+        var dailyResp = await _client.SendAsync(dailyReq);
+        Assert.Equal(HttpStatusCode.OK, dailyResp.StatusCode);
+
+        using var refundListReq = new HttpRequestMessage(HttpMethod.Get, "/api/v1/support/refund-requests");
+        refundListReq.Headers.Add("X-User-Role", "Support");
+        var refundListResp = await _client.SendAsync(refundListReq);
+        Assert.Equal(HttpStatusCode.OK, refundListResp.StatusCode);
     }
 }

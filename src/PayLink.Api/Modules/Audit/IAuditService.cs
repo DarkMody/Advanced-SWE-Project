@@ -19,4 +19,9 @@ public interface IAuditService
         RequestActor actor,
         AuditSearchFilter filter,
         CancellationToken ct = default);
+
+    Task<OperationResult<DailyTotalsReport>> GetDailyTotalsAsync(
+        RequestActor actor,
+        DateOnly? cairoDate = null,
+        CancellationToken ct = default);
 }

@@ -36,6 +36,7 @@ public sealed partial class InMemoryPayLinkStore : IPayLinkStore
     private readonly List<(Guid PaymentId, PaymentStateTransitionDto Transition)> _transitions = [];
     private readonly List<(Guid PaymentId, PaymentAttemptDto Attempt)> _paymentAttempts = [];
     private readonly List<(Guid PaymentId, PaymentNotificationDto Notification)> _notifications = [];
+    private readonly List<RefundRequestRecord> _refundRequests = [];
 
     public InMemoryPayLinkStore()
     {
@@ -1353,6 +1354,19 @@ public sealed partial class InMemoryPayLinkStore : IPayLinkStore
                 "Refunded",
                 reason,
                 nowUtc)));
+            for (var i = 0; i < _refundRequests.Count; i++)
+            {
+                if (_refundRequests[i].PaymentId == payment.Id && _refundRequests[i].Status == RefundRequestStatus.Pending)
+                {
+                    _refundRequests[i] = _refundRequests[i] with
+                    {
+                        Status = RefundRequestStatus.Approved,
+                        ResolvedAtUtc = nowUtc,
+                        ResolvedByUserId = actor.UserId,
+                        ResolutionNote = reason
+                    };
+                }
+            }
         }
 
         return OperationResult<ApproveRefundResponse>.Ok(new ApproveRefundResponse(
@@ -1361,6 +1375,167 @@ public sealed partial class InMemoryPayLinkStore : IPayLinkStore
             payment.TotalAmount,
             refundResult.Value!,
             nowUtc));
+    }
+
+    public Task<OperationResult<RefundRequestRecord>> CreateRefundRequestAtomicAsync(
+        string paymentReference,
+        string reason,
+        RequestActor actor,
+        DateTime nowUtc,
+        CancellationToken ct = default)
+    {
+        RefundRequestRecord record;
+        lock (_catalogLock)
+        {
+            var payment = _payments.Values.FirstOrDefault(p =>
+                string.Equals(p.PaymentReference, paymentReference, StringComparison.OrdinalIgnoreCase));
+            if (payment is null)
+            {
+                return Task.FromResult(OperationResult<RefundRequestRecord>.Fail(
+                    "PaymentNotFound",
+                    $"Payment '{paymentReference}' not found.",
+                    404));
+            }
+
+            if (!_accounts.TryGetValue(payment.CustomerAccountId, out var account) || account.UserId != actor.UserId)
+            {
+                lock (_ledgerLock)
+                {
+                    _auditRecords.Add(new AuditRecord
+                    {
+                        Id = Guid.NewGuid(),
+                        ActorUserId = actor.UserId,
+                        ActorType = actor.ActorType,
+                        Action = "AccessDenied",
+                        EntityType = "Payment",
+                        EntityId = payment.PaymentReference,
+                        Reason = "Customer attempted to request refund for another customer's payment.",
+                        OccurredAtUtc = nowUtc
+                    });
+                }
+
+                return Task.FromResult(OperationResult<RefundRequestRecord>.Fail(
+                    "Forbidden",
+                    "You can only request a refund for your own payments.",
+                    403));
+            }
+
+            if (!string.Equals(payment.State, "Completed", StringComparison.OrdinalIgnoreCase))
+            {
+                return Task.FromResult(OperationResult<RefundRequestRecord>.Fail(
+                    "InvalidStateForRefund",
+                    $"Only Completed payments can be requested for refund. Current state: '{payment.State}'.",
+                    409));
+            }
+
+            if (_refundRequests.Any(r => r.PaymentId == payment.Id && r.Status == RefundRequestStatus.Pending))
+            {
+                return Task.FromResult(OperationResult<RefundRequestRecord>.Fail(
+                    "DuplicateRefundRequest",
+                    $"A pending refund request already exists for payment '{payment.PaymentReference}'.",
+                    409));
+            }
+
+            record = new RefundRequestRecord
+            {
+                Id = Guid.NewGuid(),
+                PaymentId = payment.Id,
+                PaymentReference = payment.PaymentReference,
+                CustomerAccountId = payment.CustomerAccountId,
+                RequestedByUserId = actor.UserId,
+                Reason = reason,
+                Status = RefundRequestStatus.Pending,
+                CreatedAtUtc = nowUtc
+            };
+            _refundRequests.Add(record);
+        }
+
+        lock (_ledgerLock)
+        {
+            _auditRecords.Add(new AuditRecord
+            {
+                Id = Guid.NewGuid(),
+                ActorUserId = actor.UserId,
+                ActorType = actor.ActorType,
+                Action = "RefundRequested",
+                EntityType = "Payment",
+                EntityId = record.PaymentReference,
+                NewValueJson = JsonSerializer.Serialize(new { record.Id, record.Status, record.Reason }),
+                Reason = reason,
+                OccurredAtUtc = nowUtc
+            });
+        }
+
+        return Task.FromResult(OperationResult<RefundRequestRecord>.Ok(record, 201));
+    }
+
+    public Task<IReadOnlyList<RefundRequestRecord>> GetRefundRequestsAsync(
+        RefundRequestStatus? status,
+        CancellationToken ct = default)
+    {
+        lock (_catalogLock)
+        {
+            IEnumerable<RefundRequestRecord> query = _refundRequests;
+            if (status.HasValue)
+            {
+                query = query.Where(r => r.Status == status.Value);
+            }
+            return Task.FromResult<IReadOnlyList<RefundRequestRecord>>(
+                query.OrderByDescending(r => r.CreatedAtUtc).ToList());
+        }
+    }
+
+    public Task<DailyTotalsReport> GetDailyTotalsAsync(
+        DateOnly cairoDate,
+        DateTime windowStartUtc,
+        DateTime windowEndUtc,
+        CancellationToken ct = default)
+    {
+        List<BillerDailyTotalDto> byBiller;
+        lock (_catalogLock)
+        {
+            var dayPayments = _payments.Values
+                .Where(p => p.CreatedAtUtc >= windowStartUtc && p.CreatedAtUtc < windowEndUtc)
+                .ToList();
+
+            byBiller = dayPayments
+                .GroupBy(p => p.BillerCode, StringComparer.OrdinalIgnoreCase)
+                .Select(g =>
+                {
+                    var first = g.First();
+                    var billerId = _services.TryGetValue(first.ServiceId, out var svc)
+                        ? svc.BillerId
+                        : _billers.Values.FirstOrDefault(b => string.Equals(b.Code, first.BillerCode, StringComparison.OrdinalIgnoreCase))?.Id ?? Guid.Empty;
+
+                    return new BillerDailyTotalDto(
+                        billerId,
+                        first.BillerCode,
+                        first.BillerName,
+                        g.Count(),
+                        g.Count(p => string.Equals(p.State, "Completed", StringComparison.OrdinalIgnoreCase)),
+                        g.Count(p => string.Equals(p.State, "Failed", StringComparison.OrdinalIgnoreCase)),
+                        g.Where(p => string.Equals(p.State, "Completed", StringComparison.OrdinalIgnoreCase)).Sum(p => p.PrincipalAmount),
+                        g.Where(p => string.Equals(p.State, "Completed", StringComparison.OrdinalIgnoreCase)).Sum(p => p.FeeAmount),
+                        g.Where(p => string.Equals(p.State, "Completed", StringComparison.OrdinalIgnoreCase)).Sum(p => p.AgentCommissionAmount));
+                })
+                .OrderBy(b => b.BillerCode, StringComparer.Ordinal)
+                .ToList();
+        }
+
+        var report = new DailyTotalsReport(
+            cairoDate.ToString("yyyy-MM-dd"),
+            "Africa/Cairo",
+            windowStartUtc,
+            windowEndUtc,
+            byBiller.Sum(b => b.TotalPaymentCount),
+            byBiller.Sum(b => b.CompletedCount),
+            byBiller.Sum(b => b.FailedCount),
+            byBiller.Sum(b => b.CompletedVolume),
+            byBiller.Sum(b => b.TotalFeeIncome),
+            byBiller.Sum(b => b.TotalAgentCommissionPaid),
+            byBiller);
+
+        return Task.FromResult(report);
     }
 
     private SemaphoreSlim GetWalletSemaphore(Guid walletId) =>

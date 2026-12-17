@@ -92,5 +92,38 @@ public static class SupportEndpoints
         .Produces<ApiErrorResponse>(403)
         .Produces<ApiErrorResponse>(404)
         .Produces<ApiErrorResponse>(409);
+
+        group.MapGet("/refund-requests", async (
+            HttpContext http,
+            IPayLinkStore store,
+            ISupportService service,
+            RefundRequestStatus? status = null,
+            CancellationToken ct = default) =>
+        {
+            var actor = await EndpointHelpers.ResolveActorAsync(http, store);
+            return EndpointHelpers.ToHttpResult(await service.GetRefundRequestsAsync(status, actor, ct));
+        })
+        .WithSummary("List customer-submitted refund requests (Support/Admin)")
+        .Produces<IReadOnlyList<RefundRequestRecord>>(200)
+        .Produces<ApiErrorResponse>(403);
+
+        app.MapPost("/api/v1/payments/{reference}/refund-request", async (
+            string reference,
+            CustomerRefundRequestInput request,
+            HttpContext http,
+            IPayLinkStore store,
+            ISupportService service,
+            CancellationToken ct) =>
+        {
+            var actor = await EndpointHelpers.ResolveActorAsync(http, store);
+            return EndpointHelpers.ToHttpResult(await service.RequestCustomerRefundAsync(reference, request, actor, ct));
+        })
+        .WithTags("Customer Refunds")
+        .WithSummary("Submit a refund request for a Completed payment (Customer)")
+        .Produces<RefundRequestRecord>(201)
+        .Produces<ApiErrorResponse>(400)
+        .Produces<ApiErrorResponse>(403)
+        .Produces<ApiErrorResponse>(404)
+        .Produces<ApiErrorResponse>(409);
     }
 }

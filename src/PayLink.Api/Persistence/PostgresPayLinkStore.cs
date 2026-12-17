@@ -1841,6 +1841,19 @@ public sealed partial class PostgresPayLinkStore(string connectionString) : IPay
                 await trCmd.ExecuteNonQueryAsync(ct);
             }
 
+            await using (var rrCmd = new NpgsqlCommand("""
+                UPDATE "RefundRequests"
+                SET "Status" = 'Approved', "ResolvedAtUtc" = @now, "ResolvedByUserId" = @actorId, "ResolutionNote" = @reason
+                WHERE "PaymentId" = @pid AND "Status" = 'Pending';
+                """, conn, tx))
+            {
+                rrCmd.Parameters.AddWithValue("now", nowUtc);
+                rrCmd.Parameters.AddWithValue("actorId", (object?)actor.UserId ?? DBNull.Value);
+                rrCmd.Parameters.AddWithValue("reason", reason);
+                rrCmd.Parameters.AddWithValue("pid", paymentId);
+                await rrCmd.ExecuteNonQueryAsync(ct);
+            }
+
             var balance = await ComputeBalanceCoreAsync(conn, tx, walletLock.Value.WalletId, customerAccountId, walletLock.Value.Currency, ct);
             await tx.CommitAsync(ct);
             return OperationResult<ApproveRefundResponse>.Ok(new ApproveRefundResponse(paymentId, paymentReference, totalAmount, balance, nowUtc));
@@ -1850,6 +1863,232 @@ public sealed partial class PostgresPayLinkStore(string connectionString) : IPay
             await tx.RollbackAsync(ct);
             throw;
         }
+    }
+
+    public async Task<OperationResult<RefundRequestRecord>> CreateRefundRequestAtomicAsync(
+        string paymentReference,
+        string reason,
+        RequestActor actor,
+        DateTime nowUtc,
+        CancellationToken ct = default)
+    {
+        await using var conn = new NpgsqlConnection(connectionString);
+        await conn.OpenAsync(ct);
+        await using var tx = await conn.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct);
+        try
+        {
+            Guid paymentId = Guid.Empty;
+            string actualPaymentRef = paymentReference;
+            Guid customerAccountId = Guid.Empty;
+            Guid customerUserId = Guid.Empty;
+            string? state = null;
+
+            await using (var sel = new NpgsqlCommand("""
+                SELECT p."Id", p."PaymentReference", p."CustomerAccountId", a."UserId", p."State"
+                FROM "Payments" p
+                JOIN "Accounts" a ON a."Id" = p."CustomerAccountId"
+                WHERE p."PaymentReference" = @ref
+                FOR UPDATE OF p;
+                """, conn, tx))
+            {
+                sel.Parameters.AddWithValue("ref", paymentReference);
+                await using var reader = await sel.ExecuteReaderAsync(ct);
+                if (await reader.ReadAsync(ct))
+                {
+                    paymentId = reader.GetGuid(0);
+                    actualPaymentRef = reader.GetString(1);
+                    customerAccountId = reader.GetGuid(2);
+                    customerUserId = reader.GetGuid(3);
+                    state = reader.GetString(4);
+                }
+            }
+
+            if (state is null)
+            {
+                await tx.RollbackAsync(ct);
+                return OperationResult<RefundRequestRecord>.Fail("PaymentNotFound", $"Payment '{paymentReference}' not found.", 404);
+            }
+
+            if (customerUserId != actor.UserId)
+            {
+                await InsertAuditCoreAsync(conn, tx, new AuditRecord
+                {
+                    Id = Guid.NewGuid(),
+                    ActorUserId = actor.UserId,
+                    ActorType = actor.ActorType,
+                    Action = "AccessDenied",
+                    EntityType = "Payment",
+                    EntityId = actualPaymentRef,
+                    Reason = "Customer attempted to request refund for another customer's payment.",
+                    OccurredAtUtc = nowUtc
+                }, ct);
+                await tx.CommitAsync(ct);
+                return OperationResult<RefundRequestRecord>.Fail("Forbidden", "You can only request a refund for your own payments.", 403);
+            }
+
+            if (!string.Equals(state, "Completed", StringComparison.OrdinalIgnoreCase))
+            {
+                await tx.RollbackAsync(ct);
+                return OperationResult<RefundRequestRecord>.Fail(
+                    "InvalidStateForRefund",
+                    $"Only Completed payments can be requested for refund. Current state: '{state}'.",
+                    409);
+            }
+
+            var record = new RefundRequestRecord
+            {
+                Id = Guid.NewGuid(),
+                PaymentId = paymentId,
+                PaymentReference = actualPaymentRef,
+                CustomerAccountId = customerAccountId,
+                RequestedByUserId = actor.UserId,
+                Reason = reason,
+                Status = RefundRequestStatus.Pending,
+                CreatedAtUtc = nowUtc
+            };
+
+            try
+            {
+                await using var ins = new NpgsqlCommand("""
+                    INSERT INTO "RefundRequests" ("Id", "PaymentId", "PaymentReference", "CustomerAccountId", "RequestedByUserId", "Reason", "Status", "CreatedAtUtc")
+                    VALUES (@id, @pid, @payRef, @accId, @userId, @reason, 'Pending', @now);
+                    """, conn, tx);
+                ins.Parameters.AddWithValue("id", record.Id);
+                ins.Parameters.AddWithValue("pid", record.PaymentId);
+                ins.Parameters.AddWithValue("payRef", record.PaymentReference);
+                ins.Parameters.AddWithValue("accId", record.CustomerAccountId);
+                ins.Parameters.AddWithValue("userId", (object?)record.RequestedByUserId ?? DBNull.Value);
+                ins.Parameters.AddWithValue("reason", record.Reason);
+                ins.Parameters.AddWithValue("now", record.CreatedAtUtc);
+                await ins.ExecuteNonQueryAsync(ct);
+            }
+            catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.UniqueViolation)
+            {
+                await tx.RollbackAsync(ct);
+                return OperationResult<RefundRequestRecord>.Fail(
+                    "DuplicateRefundRequest",
+                    $"A pending refund request already exists for payment '{actualPaymentRef}'.",
+                    409);
+            }
+
+            await InsertAuditCoreAsync(conn, tx, new AuditRecord
+            {
+                Id = Guid.NewGuid(),
+                ActorUserId = actor.UserId,
+                ActorType = actor.ActorType,
+                Action = "RefundRequested",
+                EntityType = "Payment",
+                EntityId = record.PaymentReference,
+                NewValueJson = JsonSerializer.Serialize(new { record.Id, record.Status, record.Reason }),
+                Reason = reason,
+                OccurredAtUtc = nowUtc
+            }, ct);
+
+            await tx.CommitAsync(ct);
+            return OperationResult<RefundRequestRecord>.Ok(record, 201);
+        }
+        catch
+        {
+            await tx.RollbackAsync(ct);
+            throw;
+        }
+    }
+
+    public async Task<IReadOnlyList<RefundRequestRecord>> GetRefundRequestsAsync(
+        RefundRequestStatus? status,
+        CancellationToken ct = default)
+    {
+        await using var conn = new NpgsqlConnection(connectionString);
+        await conn.OpenAsync(ct);
+        await using var cmd = new NpgsqlCommand("""
+            SELECT "Id", "PaymentId", "PaymentReference", "CustomerAccountId", "RequestedByUserId",
+                   "Reason", "Status", "CreatedAtUtc", "ResolvedAtUtc", "ResolvedByUserId", "ResolutionNote"
+            FROM "RefundRequests"
+            WHERE (@status IS NULL OR "Status" = @status)
+            ORDER BY "CreatedAtUtc" DESC;
+            """, conn);
+        cmd.Parameters.Add(new NpgsqlParameter("status", NpgsqlDbType.Varchar)
+        {
+            Value = status.HasValue ? status.Value.ToString() : DBNull.Value
+        });
+
+        var list = new List<RefundRequestRecord>();
+        await using var reader = await cmd.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct))
+        {
+            list.Add(new RefundRequestRecord
+            {
+                Id = reader.GetGuid(0),
+                PaymentId = reader.GetGuid(1),
+                PaymentReference = reader.GetString(2),
+                CustomerAccountId = reader.GetGuid(3),
+                RequestedByUserId = reader.IsDBNull(4) ? null : reader.GetGuid(4),
+                Reason = reader.GetString(5),
+                Status = Enum.Parse<RefundRequestStatus>(reader.GetString(6)),
+                CreatedAtUtc = reader.GetDateTime(7),
+                ResolvedAtUtc = reader.IsDBNull(8) ? null : reader.GetDateTime(8),
+                ResolvedByUserId = reader.IsDBNull(9) ? null : reader.GetGuid(9),
+                ResolutionNote = reader.IsDBNull(10) ? null : reader.GetString(10)
+            });
+        }
+        return list;
+    }
+
+    public async Task<DailyTotalsReport> GetDailyTotalsAsync(
+        DateOnly cairoDate,
+        DateTime windowStartUtc,
+        DateTime windowEndUtc,
+        CancellationToken ct = default)
+    {
+        await using var conn = new NpgsqlConnection(connectionString);
+        await conn.OpenAsync(ct);
+
+        await using var cmd = new NpgsqlCommand("""
+            SELECT b."Id", b."Code", b."Name",
+                   COUNT(p."Id")::int AS TotalCount,
+                   COUNT(p."Id") FILTER (WHERE p."State" = 'Completed')::int AS CompletedCount,
+                   COUNT(p."Id") FILTER (WHERE p."State" = 'Failed')::int AS FailedCount,
+                   COALESCE(SUM(CASE WHEN p."State" = 'Completed' THEN p."PrincipalAmount" ELSE 0.00 END), 0.00) AS CompletedVolume,
+                   COALESCE(SUM(CASE WHEN p."State" = 'Completed' THEN p."FeeAmount" ELSE 0.00 END), 0.00) AS TotalFeeIncome,
+                   COALESCE(SUM(CASE WHEN p."State" = 'Completed' THEN p."AgentCommissionAmount" ELSE 0.00 END), 0.00) AS TotalCommission
+            FROM "Payments" p
+            JOIN "Services" s ON s."Id" = p."ServiceId"
+            JOIN "Billers" b ON b."Id" = s."BillerId"
+            WHERE p."CreatedAtUtc" >= @startUtc AND p."CreatedAtUtc" < @endUtc
+            GROUP BY b."Id", b."Code", b."Name"
+            ORDER BY b."Code";
+            """, conn);
+        cmd.Parameters.AddWithValue("startUtc", windowStartUtc);
+        cmd.Parameters.AddWithValue("endUtc", windowEndUtc);
+
+        var byBiller = new List<BillerDailyTotalDto>();
+        await using var reader = await cmd.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct))
+        {
+            byBiller.Add(new BillerDailyTotalDto(
+                reader.GetGuid(0),
+                reader.GetString(1),
+                reader.GetString(2),
+                reader.GetInt32(3),
+                reader.GetInt32(4),
+                reader.GetInt32(5),
+                reader.GetDecimal(6),
+                reader.GetDecimal(7),
+                reader.GetDecimal(8)));
+        }
+
+        return new DailyTotalsReport(
+            cairoDate.ToString("yyyy-MM-dd"),
+            "Africa/Cairo",
+            windowStartUtc,
+            windowEndUtc,
+            byBiller.Sum(b => b.TotalPaymentCount),
+            byBiller.Sum(b => b.CompletedCount),
+            byBiller.Sum(b => b.FailedCount),
+            byBiller.Sum(b => b.CompletedVolume),
+            byBiller.Sum(b => b.TotalFeeIncome),
+            byBiller.Sum(b => b.TotalAgentCommissionPaid),
+            byBiller);
     }
 
     private static async Task<(Guid WalletId, string Currency, AccountStatus AccountStatus)?> LockAccountAndWalletAsync(

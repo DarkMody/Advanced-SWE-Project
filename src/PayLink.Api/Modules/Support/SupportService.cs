@@ -122,4 +122,49 @@ public sealed class SupportService(IPayLinkStore store, IAuditService auditServi
 
         return await store.ApproveCompletedPaymentRefundAtomicAsync(paymentReference.Trim(), request.Reason.Trim(), actor, DateTime.UtcNow, ct);
     }
+
+    public async Task<OperationResult<RefundRequestRecord>> RequestCustomerRefundAsync(
+        string paymentReference,
+        CustomerRefundRequestInput request,
+        RequestActor actor,
+        CancellationToken ct = default)
+    {
+        var auth = await AuthorizationHelper.RequireRoleAsync(actor, auditService, "RequestRefund", "Payment", paymentReference ?? string.Empty, ct, "Customer");
+        if (!auth.IsSuccess)
+        {
+            return OperationResult<RefundRequestRecord>.Fail(auth.ErrorCode!, auth.ErrorMessage!, auth.HttpStatus);
+        }
+        if (!actor.UserId.HasValue)
+        {
+            await auditService.RecordAsync(
+                actor,
+                "AccessDenied",
+                "Payment",
+                paymentReference ?? string.Empty,
+                "Customer UserId is required to request a payment refund.",
+                ct: ct);
+            return OperationResult<RefundRequestRecord>.Fail("Forbidden", "Customer UserId header is required to request a refund.", 403);
+        }
+        if (string.IsNullOrWhiteSpace(paymentReference) || string.IsNullOrWhiteSpace(request.Reason))
+        {
+            return OperationResult<RefundRequestRecord>.Fail("ValidationError", "PaymentReference and Reason are required.", 400);
+        }
+
+        return await store.CreateRefundRequestAtomicAsync(paymentReference.Trim(), request.Reason.Trim(), actor, DateTime.UtcNow, ct);
+    }
+
+    public async Task<OperationResult<IReadOnlyList<RefundRequestRecord>>> GetRefundRequestsAsync(
+        RefundRequestStatus? status,
+        RequestActor actor,
+        CancellationToken ct = default)
+    {
+        var auth = await AuthorizationHelper.RequireRoleAsync(actor, auditService, "ViewRefundRequests", "RefundRequest", status?.ToString() ?? "All", ct, "Support", "Admin");
+        if (!auth.IsSuccess)
+        {
+            return OperationResult<IReadOnlyList<RefundRequestRecord>>.Fail(auth.ErrorCode!, auth.ErrorMessage!, auth.HttpStatus);
+        }
+
+        var items = await store.GetRefundRequestsAsync(status, ct);
+        return OperationResult<IReadOnlyList<RefundRequestRecord>>.Ok(items);
+    }
 }

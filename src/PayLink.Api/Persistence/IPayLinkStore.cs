@@ -138,4 +138,21 @@ public interface IPayLinkStore
         RequestActor actor,
         DateTime nowUtc,
         CancellationToken ct = default);
+
+    Task<OperationResult<RefundRequestRecord>> CreateRefundRequestAtomicAsync(
+        string paymentReference,
+        string reason,
+        RequestActor actor,
+        DateTime nowUtc,
+        CancellationToken ct = default);
+
+    Task<IReadOnlyList<RefundRequestRecord>> GetRefundRequestsAsync(
+        RefundRequestStatus? status,
+        CancellationToken ct = default);
+
+    Task<DailyTotalsReport> GetDailyTotalsAsync(
+        DateOnly cairoDate,
+        DateTime windowStartUtc,
+        DateTime windowEndUtc,
+        CancellationToken ct = default);
 }

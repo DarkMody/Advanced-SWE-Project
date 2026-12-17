@@ -30,3 +30,27 @@ public sealed record PagedResult<T>(
     int Page,
     int PageSize,
     int TotalCount);
+
+public sealed record BillerDailyTotalDto(
+    Guid BillerId,
+    string BillerCode,
+    string BillerName,
+    int TotalPaymentCount,
+    int CompletedCount,
+    int FailedCount,
+    decimal CompletedVolume,
+    decimal TotalFeeIncome,
+    decimal TotalAgentCommissionPaid);
+
+public sealed record DailyTotalsReport(
+    string Date,
+    string TimeZone,
+    DateTime WindowStartUtc,
+    DateTime WindowEndUtc,
+    int TotalPaymentCount,
+    int CompletedPaymentCount,
+    int FailedPaymentCount,
+    decimal TotalPaymentVolume,
+    decimal TotalFeeIncome,
+    decimal TotalAgentCommissionPaid,
+    IReadOnlyList<BillerDailyTotalDto> ByBiller);

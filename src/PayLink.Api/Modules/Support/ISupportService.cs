@@ -32,4 +32,15 @@ public interface ISupportService
         ApproveRefundRequest request,
         RequestActor actor,
         CancellationToken ct = default);
+
+    Task<OperationResult<RefundRequestRecord>> RequestCustomerRefundAsync(
+        string paymentReference,
+        CustomerRefundRequestInput request,
+        RequestActor actor,
+        CancellationToken ct = default);
+
+    Task<OperationResult<IReadOnlyList<RefundRequestRecord>>> GetRefundRequestsAsync(
+        RefundRequestStatus? status,
+        RequestActor actor,
+        CancellationToken ct = default);
 }

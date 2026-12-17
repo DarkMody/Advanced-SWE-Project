@@ -58,4 +58,47 @@ public sealed class AuditService(IPayLinkStore store) : IAuditService
         var result = await store.SearchAuditRecordsAsync(filter, ct);
         return OperationResult<PagedResult<AuditRecord>>.Ok(result);
     }
+
+    public async Task<OperationResult<DailyTotalsReport>> GetDailyTotalsAsync(
+        RequestActor actor,
+        DateOnly? cairoDate = null,
+        CancellationToken ct = default)
+    {
+        var cairoTz = ResolveCairoTimeZone();
+        var targetDate = cairoDate ?? DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, cairoTz));
+
+        var auth = await AuthorizationHelper.RequireRoleAsync(
+            actor,
+            this,
+            "ViewDailyTotals",
+            "DailyTotalsReport",
+            targetDate.ToString("yyyy-MM-dd"),
+            ct,
+            "Admin");
+        if (!auth.IsSuccess)
+        {
+            return OperationResult<DailyTotalsReport>.Fail(auth.ErrorCode!, auth.ErrorMessage!, auth.HttpStatus);
+        }
+
+        var localStart = DateTime.SpecifyKind(targetDate.ToDateTime(TimeOnly.MinValue), DateTimeKind.Unspecified);
+        var localEnd = DateTime.SpecifyKind(targetDate.AddDays(1).ToDateTime(TimeOnly.MinValue), DateTimeKind.Unspecified);
+        var windowStartUtc = TimeZoneInfo.ConvertTimeToUtc(localStart, cairoTz);
+        var windowEndUtc = TimeZoneInfo.ConvertTimeToUtc(localEnd, cairoTz);
+
+        var report = await store.GetDailyTotalsAsync(targetDate, windowStartUtc, windowEndUtc, ct);
+        return OperationResult<DailyTotalsReport>.Ok(report);
+    }
+
+    private static TimeZoneInfo ResolveCairoTimeZone()
+    {
+        if (TimeZoneInfo.TryFindSystemTimeZoneById("Africa/Cairo", out var iana))
+        {
+            return iana;
+        }
+        if (TimeZoneInfo.TryFindSystemTimeZoneById("Egypt Standard Time", out var win))
+        {
+            return win;
+        }
+        return TimeZoneInfo.CreateCustomTimeZone("Africa/Cairo", TimeSpan.FromHours(2), "Cairo", "Cairo");
+    }
 }

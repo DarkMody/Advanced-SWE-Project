@@ -1,5 +1,7 @@
-using Npgsql;
+using System.Reflection;
 using System.Text.Json.Serialization;
+using Microsoft.OpenApi.Models;
+using Npgsql;
 using PayLink.Api.BillerIntegration;
 using PayLink.Api.BillerIntegration.Callbacks;
 using PayLink.Api.BillerIntegration.Ports;
@@ -19,15 +21,66 @@ using PayLink.Api.Persistence;
 var builder = WebApplication.CreateBuilder(args);
 
 var connectionString = builder.Configuration.GetConnectionString("Default");
-var usePostgres = !string.IsNullOrWhiteSpace(connectionString);
+var usePostgres = !string.IsNullOrWhiteSpace(connectionString) &&
+                  !string.Equals(connectionString, "InMemory", StringComparison.OrdinalIgnoreCase);
 
 builder.Services.AddControllers()
     .AddJsonOptions(options =>
         options.JsonSerializerOptions.Converters.Add(new JsonStringEnumConverter()));
 builder.Services.ConfigureHttpJsonOptions(options =>
     options.SerializerOptions.Converters.Add(new JsonStringEnumConverter()));
+
 builder.Services.AddEndpointsApiExplorer();
-builder.Services.AddSwaggerGen();
+builder.Services.AddSwaggerGen(options =>
+{
+    options.SwaggerDoc("v1", new OpenApiInfo
+    {
+        Title = "PayLink Bill-Payment & Wallet API",
+        Version = "v1",
+        Description = "PayLink modular monolith API for Accounts & Wallet, Biller Catalog, Support Operations, Audit Logging, Payments, Fees, Notifications, and Biller Integration."
+    });
+
+    options.AddSecurityDefinition("UserRoleHeader", new OpenApiSecurityScheme
+    {
+        Name = "X-User-Role",
+        Type = SecuritySchemeType.ApiKey,
+        In = ParameterLocation.Header,
+        Description = "Caller role: Customer, Agent, Support, or Admin"
+    });
+
+    options.AddSecurityDefinition("UserIdHeader", new OpenApiSecurityScheme
+    {
+        Name = "X-User-Id",
+        Type = SecuritySchemeType.ApiKey,
+        In = ParameterLocation.Header,
+        Description = "Optional caller User GUID"
+    });
+
+    options.AddSecurityRequirement(new OpenApiSecurityRequirement
+    {
+        {
+            new OpenApiSecurityScheme
+            {
+                Reference = new OpenApiReference { Type = ReferenceType.SecurityScheme, Id = "UserRoleHeader" }
+            },
+            Array.Empty<string>()
+        },
+        {
+            new OpenApiSecurityScheme
+            {
+                Reference = new OpenApiReference { Type = ReferenceType.SecurityScheme, Id = "UserIdHeader" }
+            },
+            Array.Empty<string>()
+        }
+    });
+
+    var xmlFile = $"{Assembly.GetExecutingAssembly().GetName().Name}.xml";
+    var xmlPath = Path.Combine(AppContext.BaseDirectory, xmlFile);
+    if (File.Exists(xmlPath))
+    {
+        options.IncludeXmlComments(xmlPath);
+    }
+});
 
 builder.Services.AddBillerIntegration(builder.Configuration);
 
@@ -35,7 +88,6 @@ builder.Services.AddBillerIntegration(builder.Configuration);
 // for local development and API integration tests.
 builder.Services.AddSingleton<IPayLinkStore>(_ =>
     usePostgres ? new PostgresPayLinkStore(connectionString!) : new InMemoryPayLinkStore());
-
 
 // Member 4: Fees and Commissions (Strategy pattern). The strategies are found by the interface, so a new fee model is one new class.
 builder.Services.AddSingleton<IFeeStrategy, FixedFeeStrategy>();
@@ -63,6 +115,7 @@ builder.Services.AddSingleton<IReconciliationStore>(sp => sp.GetRequiredService<
 builder.Services.AddScoped<IPaymentOutcomeHandler, PaymentOutcomeHandler>();
 builder.Services.AddSingleton(PayLinkFraudChecks.CreateDefaultChain());
 builder.Services.AddScoped<PaymentProcessingService>();
+
 // The notifications worker container sets BackgroundJobs__Biller=false so that only the API runs the re-query and reconciliation jobs.
 if (builder.Configuration.GetValue("BackgroundJobs:Biller", true))
     builder.Services.AddBillerBackgroundJobs(builder.Configuration);
@@ -76,11 +129,12 @@ if (usePostgres)
 
 var app = builder.Build();
 
-if (app.Environment.IsDevelopment())
+app.UseSwagger();
+app.UseSwaggerUI(c =>
 {
-    app.UseSwagger();
-    app.UseSwaggerUI();
-}
+    c.SwaggerEndpoint("/swagger/v1/swagger.json", "PayLink API v1");
+    c.RoutePrefix = "swagger";
+});
 
 // Apply the idempotent SQL migrations before accepting requests when PostgreSQL is configured.
 if (usePostgres)
@@ -97,14 +151,17 @@ app.MapPaymentEndpoints();
 app.MapNotificationEndpoints();
 
 // Liveness: the app is running.
-app.MapGet("/health", () => Results.Ok(new { status = "Healthy" }));
+app.MapGet("/health", () => Results.Ok(new { status = "Healthy" }))
+   .WithTags("Health")
+   .WithSummary("Liveness check");
 
 // Readiness: check PostgreSQL when configured. Development without a connection string
 // deliberately uses the seeded in-memory store instead.
 app.MapGet("/health/db", async (IConfiguration config, IWebHostEnvironment environment) =>
 {
     var configuredConnection = config.GetConnectionString("Default");
-    if (string.IsNullOrWhiteSpace(configuredConnection))
+    if (string.IsNullOrWhiteSpace(configuredConnection) ||
+        string.Equals(configuredConnection, "InMemory", StringComparison.OrdinalIgnoreCase))
     {
         return environment.IsDevelopment()
             ? Results.Ok(new { status = "Healthy", database = "in-memory" })
@@ -121,8 +178,8 @@ app.MapGet("/health/db", async (IConfiguration config, IWebHostEnvironment envir
     {
         return Results.Json(new { status = "Unhealthy", database = "down" }, statusCode: 503);
     }
-});
+})
+.WithTags("Health")
+.WithSummary("Database readiness check");
 
 app.Run();
-
-public partial class Program { }

@@ -29,5 +29,32 @@ public static class AuditEndpoints
         .WithSummary("Search immutable audit records by account/entity, payment reference, actor, action, and date range (Admin)")
         .Produces<PagedResult<AuditRecord>>(200)
         .Produces<ApiErrorResponse>(403);
+
+        app.MapGet("/api/v1/admin/reports/daily-totals", async (
+            HttpContext http,
+            IPayLinkStore store,
+            IAuditService auditService,
+            string? date = null,
+            CancellationToken ct = default) =>
+        {
+            DateOnly? parsedDate = null;
+            if (!string.IsNullOrWhiteSpace(date))
+            {
+                if (!DateOnly.TryParseExact(date.Trim(), "yyyy-MM-dd", out var d))
+                {
+                    return EndpointHelpers.ToHttpResult(
+                        Shared.OperationResult<DailyTotalsReport>.Fail("ValidationError", "Date must use yyyy-MM-dd format.", 400));
+                }
+                parsedDate = d;
+            }
+
+            var actor = await EndpointHelpers.ResolveActorAsync(http, store);
+            return EndpointHelpers.ToHttpResult(await auditService.GetDailyTotalsAsync(actor, parsedDate, ct));
+        })
+        .WithTags("Admin Reports")
+        .WithSummary("View daily operational totals (payments, fees, agent commissions, failures) grouped by biller for a Cairo day (Admin)")
+        .Produces<DailyTotalsReport>(200)
+        .Produces<ApiErrorResponse>(400)
+        .Produces<ApiErrorResponse>(403);
     }
 }

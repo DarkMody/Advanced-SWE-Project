@@ -83,3 +83,27 @@ public sealed record ApproveRefundResponse(
     decimal RefundedAmount,
     WalletBalance UpdatedBalance,
     DateTime RefundedAtUtc);
+
+public enum RefundRequestStatus
+{
+    Pending,
+    Approved,
+    Rejected
+}
+
+public sealed record CustomerRefundRequestInput(string Reason);
+
+public sealed record RefundRequestRecord
+{
+    public Guid Id { get; init; }
+    public Guid PaymentId { get; init; }
+    public required string PaymentReference { get; init; }
+    public Guid CustomerAccountId { get; init; }
+    public Guid? RequestedByUserId { get; init; }
+    public required string Reason { get; init; }
+    public RefundRequestStatus Status { get; init; }
+    public DateTime CreatedAtUtc { get; init; }
+    public DateTime? ResolvedAtUtc { get; init; }
+    public Guid? ResolvedByUserId { get; init; }
+    public string? ResolutionNote { get; init; }
+}
