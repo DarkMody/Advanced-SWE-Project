@@ -2,7 +2,15 @@
   <Folder Name="/src/">
     <Project Path="src/PayLink.Api/PayLink.Api.csproj" />
   </Folder>
+  <Folder Name="/mocks/">
+    <Project Path="mocks/AquaCo/AquaCo.Mock/AquaCo.Mock.csproj" />
+    <Project Path="mocks/ElectroCo/ElectroCo.Mock/ElectroCo.Mock.csproj" />
+    <Project Path="mocks/TopUpNet/TopUpNet.Mock/TopUpNet.Mock.csproj" />
+  </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/PayLink.Tests/PayLink.Tests.csproj" />
+    <Project Path="mocks/AquaCo/AquaCo.Mock.Tests/AquaCo.Mock.Tests.csproj" />
+    <Project Path="mocks/ElectroCo/ElectroCo.Mock.Tests/ElectroCo.Mock.Tests.csproj" />
+    <Project Path="mocks/TopUpNet/TopUpNet.Mock.Tests/TopUpNet.Mock.Tests.csproj" />
   </Folder>
 </Solution>

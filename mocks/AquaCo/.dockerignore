@@ -1,0 +1,4 @@
+**/bin/
+**/obj/
+AquaCo.Mock.Tests/
+*.md

@@ -6,5 +6,10 @@
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Npgsql" Version="9.0.3" />
+    <PackageReference Include="StackExchange.Redis" Version="2.8.16" />
+    <PackageReference Include="Swashbuckle.AspNetCore" Version="11.0.1" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Update="Database/Migrations/*.sql" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

@@ -1,0 +1,27 @@
+name: PayLink Rollback
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_tag:
+        description: "Image tag to roll back to (leave empty to use .deploy/previous)"
+        required: false
+        default: ""
+        type: string
+
+jobs:
+  rollback:
+    runs-on: self-hosted
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Roll back to previous or specified image tag
+        run: |
+          chmod +x scripts/rollback.sh scripts/healthcheck.sh
+          if [ -n "${{ inputs.target_tag }}" ]; then
+            ./scripts/rollback.sh "${{ inputs.target_tag }}"
+          else
+            ./scripts/rollback.sh
+          fi

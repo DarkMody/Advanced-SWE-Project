@@ -1,0 +1,4 @@
+**/bin/
+**/obj/
+ElectroCo.Mock.Tests/
+*.md
