@@ -12,6 +12,7 @@ jobs:
     timeout-minutes: 30
     env:
       PAYLINK_TEST_POSTGRES_CONNECTION: Host=localhost;Port=5432;Database=paylink_ci;Username=paylink;Timeout=5
+      POSTGRES_PORT: "15432"  # Keep Compose's DB mapping clear of the PostgreSQL service container on host port 5432.
     services:
       postgres:
         image: postgres:16
