@@ -1,0 +1,4 @@
+**/bin/
+**/obj/
+TopUpNet.Mock.Tests/
+*.md

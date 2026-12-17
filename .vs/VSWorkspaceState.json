@@ -1,0 +1,10 @@
+{
+  "ExpandedNodes": [
+    "",
+    "\\mocks\\AquaCo",
+    "\\mocks\\AquaCo\\AquaCo.Mock",
+    "\\mocks\\AquaCo\\AquaCo.Mock\\Dtos",
+    "\\src\\PayLink.Api"
+  ],
+  "PreviewInSolutionExplorer": false
+}
