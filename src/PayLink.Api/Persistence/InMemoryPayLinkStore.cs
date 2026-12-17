@@ -12,7 +12,7 @@ namespace PayLink.Api.Persistence;
 /// Thread-safe in-memory data store mirroring the PostgreSQL schema and locking semantics.
 /// Used when no PostgreSQL connection string is configured and for fast CI/concurrency unit tests.
 /// </summary>
-public sealed class InMemoryPayLinkStore : IPayLinkStore
+public sealed partial class InMemoryPayLinkStore : IPayLinkStore
 {
     private readonly ConcurrentDictionary<Guid, User> _users = new();
     private readonly ConcurrentDictionary<Guid, Account> _accounts = new();
@@ -104,9 +104,9 @@ public sealed class InMemoryPayLinkStore : IPayLinkStore
         var s3 = Guid.Parse("33333333-3333-3333-3333-333333333303");
         var s4 = Guid.Parse("33333333-3333-3333-3333-333333333304");
 
-        _services[s1] = new BillerServiceItem { Id = s1, BillerId = electroId, Name = "Electricity Bill Payment", ServiceType = "Electricity", RequiredFieldsSchema = "[{\"name\":\"meterNumber\",\"label\":\"Meter Number\",\"type\":\"string\",\"pattern\":\"^[0-9]{6,14}$\",\"required\":true}]", MinAmount = 5.00m, MaxAmount = 10000.00m, IsActive = true };
-        _services[s2] = new BillerServiceItem { Id = s2, BillerId = aquaId, Name = "Water Bill Payment", ServiceType = "Water", RequiredFieldsSchema = "[{\"name\":\"subscriptionNumber\",\"label\":\"Water Subscription Number\",\"type\":\"string\",\"pattern\":\"^[A-Za-z0-9]{6,16}$\",\"required\":true}]", MinAmount = 5.00m, MaxAmount = 10000.00m, IsActive = true };
-        _services[s3] = new BillerServiceItem { Id = s3, BillerId = topUpId, Name = "Mobile Top-Up", ServiceType = "MobileTopUp", RequiredFieldsSchema = "[{\"name\":\"phoneNumber\",\"label\":\"Mobile Number\",\"type\":\"string\",\"pattern\":\"^01[0125][0-9]{8}$\",\"required\":true}]", MinAmount = 5.00m, MaxAmount = 10000.00m, IsActive = true };
+        _services[s1] = new BillerServiceItem { Id = s1, BillerId = electroId, Name = "Electricity Bill Payment", ServiceType = "Electricity", RequiredFieldsSchema = "[{\"name\":\"meter_number\",\"label\":\"Meter Number\",\"type\":\"string\",\"pattern\":\"^[0-9]{6,14}$\",\"required\":true}]", MinAmount = 5.00m, MaxAmount = 10000.00m, IsActive = true };
+        _services[s2] = new BillerServiceItem { Id = s2, BillerId = aquaId, Name = "Water Bill Payment", ServiceType = "Water", RequiredFieldsSchema = "[{\"name\":\"subscriber_number\",\"label\":\"Water Subscription Number\",\"type\":\"string\",\"pattern\":\"^[A-Za-z0-9]{6,16}$\",\"required\":true}]", MinAmount = 5.00m, MaxAmount = 10000.00m, IsActive = true };
+        _services[s3] = new BillerServiceItem { Id = s3, BillerId = topUpId, Name = "Mobile Top-Up", ServiceType = "MobileTopUp", RequiredFieldsSchema = "[{\"name\":\"phone_number\",\"label\":\"Mobile Number\",\"type\":\"string\",\"pattern\":\"^01[0125][0-9]{8}$\",\"required\":true}]", MinAmount = 5.00m, MaxAmount = 10000.00m, IsActive = true };
         _services[s4] = new BillerServiceItem { Id = s4, BillerId = netCoId, Name = "Home Internet Bill", ServiceType = "Internet", RequiredFieldsSchema = "[{\"name\":\"landlineNumber\",\"label\":\"Landline Number\",\"type\":\"string\",\"pattern\":\"^0[0-9]{8,10}$\",\"required\":true}]", MinAmount = 5.00m, MaxAmount = 10000.00m, IsActive = true };
 
         _feeRules.Add(new FeeRule { Id = Guid.Parse("44444444-4444-4444-4444-444444444401"), ServiceId = s1, CalculationType = "Fixed", FixedAmount = 2.50m, Version = 1, EffectiveFromUtc = now, UpdatedAtUtc = now });

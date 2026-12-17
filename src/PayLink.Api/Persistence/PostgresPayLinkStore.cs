@@ -15,7 +15,7 @@ namespace PayLink.Api.Persistence;
 /// PostgreSQL implementation of IPayLinkStore using Npgsql, ACID transactions,
 /// and pessimistic row-level locking (SELECT ... FOR UPDATE) to guarantee zero negative balances.
 /// </summary>
-public sealed class PostgresPayLinkStore(string connectionString) : IPayLinkStore
+public sealed partial class PostgresPayLinkStore(string connectionString) : IPayLinkStore
 {
     public async Task InsertAuditRecordAsync(AuditRecord record, CancellationToken ct = default)
     {

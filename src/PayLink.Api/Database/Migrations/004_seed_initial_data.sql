@@ -33,13 +33,13 @@ ON CONFLICT ("Code") DO NOTHING;
 INSERT INTO "Services" ("Id", "BillerId", "Name", "ServiceType", "RequiredFieldsSchema", "MinAmount", "MaxAmount", "IsActive")
 VALUES
     ('33333333-3333-3333-3333-333333333301', '22222222-2222-2222-2222-222222222201', 'Electricity Bill Payment', 'Electricity',
-     '[{"name":"meterNumber","label":"Meter Number","type":"string","pattern":"^[0-9]{6,14}$","required":true}]'::jsonb,
+     '[{"name":"meter_number","label":"Meter Number","type":"string","pattern":"^[0-9]{6,14}$","required":true}]'::jsonb,
      5.00, 10000.00, TRUE),
     ('33333333-3333-3333-3333-333333333302', '22222222-2222-2222-2222-222222222202', 'Water Bill Payment', 'Water',
-     '[{"name":"subscriptionNumber","label":"Water Subscription Number","type":"string","pattern":"^[A-Za-z0-9]{6,16}$","required":true}]'::jsonb,
+     '[{"name":"subscriber_number","label":"Water Subscription Number","type":"string","pattern":"^[A-Za-z0-9]{6,16}$","required":true}]'::jsonb,
      5.00, 10000.00, TRUE),
     ('33333333-3333-3333-3333-333333333303', '22222222-2222-2222-2222-222222222203', 'Mobile Top-Up', 'MobileTopUp',
-     '[{"name":"phoneNumber","label":"Mobile Number","type":"string","pattern":"^01[0125][0-9]{8}$","required":true}]'::jsonb,
+     '[{"name":"phone_number","label":"Mobile Number","type":"string","pattern":"^01[0125][0-9]{8}$","required":true}]'::jsonb,
      5.00, 10000.00, TRUE),
     ('33333333-3333-3333-3333-333333333304', '22222222-2222-2222-2222-222222222204', 'Home Internet Bill', 'Internet',
      '[{"name":"landlineNumber","label":"Landline Number","type":"string","pattern":"^0[0-9]{8,10}$","required":true}]'::jsonb,

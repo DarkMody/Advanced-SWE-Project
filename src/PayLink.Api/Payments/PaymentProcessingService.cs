@@ -1,5 +1,7 @@
 using System.Diagnostics;
-using Microsoft.Extensions.Logging;
+using System.Text.Json;
+using PayLink.Api.BillerIntegration.Contracts;
+using PayLink.Api.BillerIntegration.Requery;
 
 namespace PayLink.Api.Payments;
 
@@ -16,38 +18,6 @@ public sealed record PaymentCommand(
     decimal FeeAmount,
     decimal AgentCommissionAmount);
 
-public enum BillerResponseStatus { Confirmed, AcceptedAsync, Refused, Timeout, Unavailable }
-
-/// <summary>Normalized adapter result; protocol-specific REST/SOAP details stay in integrations.</summary>
-public sealed record BillerResponse(
-    BillerResponseStatus Status,
-    string? BillerReference = null,
-    string? Message = null,
-    string? RawPayload = null);
-
-/// <summary>Payment data exposed to adapters without making them depend on database entities.</summary>
-public sealed record BillerPayment(
-    Guid PaymentId,
-    string PaymentReference,
-    Guid ServiceId,
-    string CustomerInputData,
-    decimal PrincipalAmount,
-    decimal FeeAmount,
-    decimal TotalAmount);
-
-/// <summary>Matches the shared class diagram and is implemented by Member 3's biller adapters.</summary>
-public interface IBillerAdapter
-{
-    string BillerCode { get; }
-    Task<BillerResponse> PayAsync(BillerPayment payment, CancellationToken cancellationToken);
-    Task<BillerResponse> QueryStatusAsync(BillerPayment payment, CancellationToken cancellationToken);
-}
-
-public interface IBillerAdapterResolver
-{
-    IBillerAdapter Resolve(string billerCode);
-}
-
 public sealed record PaymentSnapshot(
     Guid Id,
     string PaymentReference,
@@ -59,11 +29,7 @@ public sealed record PaymentSnapshot(
     Guid ServiceId,
     string BillerCode,
     string? BillerReference = null,
-    string? FailureReason = null)
-{
-    public BillerPayment ToBillerPayment() => new(Id, PaymentReference, ServiceId, CustomerInputData,
-        PrincipalAmount, FeeAmount, TotalAmount);
-}
+    string? FailureReason = null);
 
 public enum SubmissionKind { Created, Duplicate, Rejected }
 
@@ -82,10 +48,13 @@ public interface IPaymentWorkflowStore
         FraudCheck fraudChecks,
         CancellationToken cancellationToken);
 
-    Task<PaymentSnapshot> MarkSentToBillerAsync(Guid paymentId, CancellationToken cancellationToken);
-    Task<PaymentSnapshot> MarkUnknownAsync(Guid paymentId, string reason, CancellationToken cancellationToken);
-    Task<PaymentSnapshot> CompleteAsync(Guid paymentId, string? billerReference, CancellationToken cancellationToken);
-    Task<PaymentSnapshot> FailAndReleaseAsync(Guid paymentId, string reason, CancellationToken cancellationToken);
+    /// <summary>
+    /// The only way a payment changes state: atomically moves money, state history and audit.
+    /// Applied is false (and nothing changes) when the payment is already final or already there.
+    /// </summary>
+    Task<(PaymentSnapshot Payment, bool Applied)> MoveAsync(
+        Guid paymentId, PaymentState target, string reason, string? billerReference, CancellationToken cancellationToken);
+
     Task<PaymentSnapshot> GetAsync(Guid paymentId, CancellationToken cancellationToken);
 }
 
@@ -95,7 +64,10 @@ public interface IPaymentWorkflowStore
 /// </summary>
 public sealed class PaymentProcessingService(
     IPaymentWorkflowStore store,
-    IBillerAdapterResolver adapterResolver,
+    IBillerGateway billers,
+    IUnknownPaymentStore requeries,
+    RetryPolicy retryPolicy,
+    TimeProvider clock,
     FraudCheck fraudChecks,
     ILogger<PaymentProcessingService> logger)
 {
@@ -108,85 +80,44 @@ public sealed class PaymentProcessingService(
         if (submission.Kind is SubmissionKind.Duplicate or SubmissionKind.Rejected)
             return submission.Payment;
 
-        // A committed payment continues even if the HTTP caller disconnects; stopping here
-        // would strand a hold. Resolve first so a local configuration error can safely release it.
-        IBillerAdapter adapter;
+        // A committed payment continues even if the HTTP caller disconnects; stopping here would strand a hold.
+        var id = submission.Payment.Id;
+        var payment = (await store.MoveAsync(id, PaymentState.SentToBiller, "Request sent to biller.", null, CancellationToken.None)).Payment;
+
+        // Scheduled before the call, so a crash in the middle of it cannot leave the payment stranded.
+        await requeries.ScheduleNextAsync(payment.PaymentReference, 0, retryPolicy.FirstQueryAt(clock.GetUtcNow()), CancellationToken.None);
+
+        BillerPaymentResult result;
         try
         {
-            adapter = adapterResolver.Resolve(submission.Payment.BillerCode);
+            var fields = JsonSerializer.Deserialize<Dictionary<string, string>>(payment.CustomerInputData) ?? [];
+            result = await billers.PayAsync(
+                new BillerPaymentRequest(payment.PaymentReference, payment.BillerCode, payment.PrincipalAmount, fields),
+                CancellationToken.None);
+        }
+        catch (Exception exception) when (exception is UnknownBillerException or BillerConfigurationException)
+        {
+            // Thrown before anything is sent, so releasing the hold is safe.
+            LogIntegrationError(exception, id, "Biller is not configured");
+            result = BillerPaymentResult.NotReached(message: "Biller integration is unavailable.");
         }
         catch (Exception exception)
         {
-            // No outbound call was possible, so this hold is safe to release as a failure.
-            LogIntegrationError(exception, submission.Payment.Id, "Adapter resolution failed before dispatch");
-            return await store.FailAndReleaseAsync(submission.Payment.Id,
-                "Biller integration is unavailable.", CancellationToken.None);
+            LogIntegrationError(exception, id, "Unexpected biller failure; outcome is uncertain");
+            result = BillerPaymentResult.Unknown(message: "Unexpected biller failure.");
         }
 
-        var payment = await store.MarkSentToBillerAsync(submission.Payment.Id, CancellationToken.None);
-        BillerResponse response;
-
-        try
+        var (target, reason) = result.Outcome switch
         {
-            response = await adapter.PayAsync(payment.ToBillerPayment(), CancellationToken.None);
-        }
-        catch (OperationCanceledException)
-        {
-            response = new BillerResponse(BillerResponseStatus.Timeout);
-        }
-        catch (TimeoutException exception)
-        {
-            LogIntegrationError(exception, payment.Id, "Biller request timed out");
-            response = new BillerResponse(BillerResponseStatus.Timeout);
-        }
-        catch (HttpRequestException exception)
-        {
-            LogIntegrationError(exception, payment.Id, "Biller transport failed");
-            response = new BillerResponse(BillerResponseStatus.Unavailable);
-        }
-        catch (Exception exception)
-        {
-            // Once a request may have left PayLink, an unexpected adapter failure is uncertain.
-            // Do not release funds until a query or reconciliation confirms the biller result.
-            LogIntegrationError(exception, payment.Id, "Unexpected biller adapter failure; outcome is uncertain");
-            response = new BillerResponse(BillerResponseStatus.Unavailable);
-        }
-
-        return response.Status switch
-        {
-            BillerResponseStatus.Confirmed => await store.CompleteAsync(payment.Id, response.BillerReference, CancellationToken.None),
-            BillerResponseStatus.AcceptedAsync => payment,
-            BillerResponseStatus.Refused => await store.FailAndReleaseAsync(payment.Id,
-                response.Message ?? "Biller refused the payment.", CancellationToken.None),
-            BillerResponseStatus.Timeout or BillerResponseStatus.Unavailable => await store.MarkUnknownAsync(payment.Id,
-                response.Status == BillerResponseStatus.Timeout
-                    ? "Biller response timed out; payment outcome is unknown and funds remain held."
-                    : "Biller is unavailable; payment outcome is unknown and funds remain held.",
-                CancellationToken.None),
-            _ => throw new ArgumentOutOfRangeException(nameof(response), "Unsupported biller response status.")
+            BillerOutcome.Confirmed => (PaymentState.Completed, "Biller confirmed."),
+            BillerOutcome.Refused or BillerOutcome.NotReached =>
+                (PaymentState.Failed, result.Message ?? $"Biller refused the payment ({result.ErrorCode})."),
+            BillerOutcome.Pending => (PaymentState.SentToBiller, "Accepted; waiting for the biller."),
+            _ => (PaymentState.Unknown, "No final answer from the biller; funds remain held.")
         };
-    }
 
-    /// <summary>Callback entry point used by Member 3 after validating and recording the callback.</summary>
-    public async Task<PaymentSnapshot> ApplyCallbackAsync(Guid paymentId, bool succeeded, string? billerReference,
-        string? failureReason, CancellationToken cancellationToken = default)
-    {
-        var payment = await store.GetAsync(paymentId, cancellationToken);
-        var targetState = succeeded ? PaymentState.Completed : PaymentState.Failed;
-
-        // A callback can arrive after a retry or a previous callback has already finalized
-        // the payment. Return the current result instead of applying a stale outcome.
-        if (payment.State is PaymentState.Completed or PaymentState.Rejected or PaymentState.Refunded)
-            return payment;
-
-        if (!PaymentStatePolicy.CanTransition(payment.State, targetState))
-            throw new InvalidPaymentTransitionException(payment.State, targetState);
-
-        // The store must still condition this update on the prior state in its transaction;
-        // the read above makes sequential duplicates cheap but cannot close a database race.
-        return succeeded
-            ? await store.CompleteAsync(paymentId, billerReference, cancellationToken)
-            : await store.FailAndReleaseAsync(paymentId, failureReason ?? "Biller reported failure.", cancellationToken);
+        // For Pending this changes nothing and returns the current row (a callback may already have finished it).
+        return (await store.MoveAsync(id, target, reason, result.BillerReference, CancellationToken.None)).Payment;
     }
 
     private static void ValidateCommand(PaymentCommand command)

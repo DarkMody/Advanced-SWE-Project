@@ -17,7 +17,7 @@ public sealed class BillerCatalogAndConfigTests
 
         var aqua = active.First(b => b.Code == "AQUACO");
         Assert.NotEmpty(aqua.Services);
-        Assert.Contains("subscriptionNumber", aqua.Services[0].RequiredFieldsSchema);
+        Assert.Contains("subscriber_number", aqua.Services[0].RequiredFieldsSchema);
 
         // Disable AquaCo
         var disable = await ctx.CatalogService.SetBillerStatusAsync(
