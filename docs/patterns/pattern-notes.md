@@ -6,8 +6,8 @@
 
 | # | Pattern | Module / Feature | Owner | Target Folder / Namespace | Status |
 |---|---|---|---|---|---|
-| 1 | **State** | Payment Life Cycle (`Initiated` → `FundsHeld` → `SentToBiller` → `Completed`/`Failed`/`Unknown` → `Refunded`/`Rejected`) | Member 1 | `src/PayLink.Api/Modules/Payments/State/` | Assigned (M1) |
-| 2 | **Chain of Responsibility** | Fraud & Limit Checks (Blocked Account → Single/Daily Limit → Velocity Rule) | Member 1 | `src/PayLink.Api/Modules/FraudChecks/` | Assigned (M1) |
+| 1 | **State machine (enum + transition table)** | Payment life cycle (`Initiated` → `FundsHeld` → `SentToBiller` → `Completed`/`Failed`/`Unknown` → `Refunded`/`Rejected`); not GoF State Pattern | Member 1 | `src/PayLink.Api/Payments/PaymentState.cs`, persistence `MoveAsync` methods | Documented (M1) |
+| 2 | **Chain of Responsibility** | Fraud & Limit Checks (Blocked Account → Single/Daily Limit → Velocity Rule) | Member 1 | `src/PayLink.Api/Payments/FraudChecks.cs`; attempt counts are supplied by persistence | Documented (M1) |
 | 3 | **Adapter** | Biller Protocol Isolation (`ElectroCoRestAdapter`, `AquaCoSoapAdapter`, `TopUpNetAsyncAdapter`) | Member 3 | `src/PayLink.Api/Modules/BillerIntegration/Adapters/` | Assigned (M3) |
 | 4 | **Factory** | Biller Adapter Resolution by Biller Code / Protocol | Member 3 | `src/PayLink.Api/Modules/BillerIntegration/Factory/` | Assigned (M3) |
 | 5 | **Command** | `Unknown` Payment Re-Query Retries (1m, 5m, 15m) | Member 3 | `src/PayLink.Api/Modules/BillerIntegration/Retries/` | Assigned (M3) |
@@ -18,6 +18,8 @@
 ---
 
 ## 2. Pattern Notes (Template for M1, M3, M4)
+
+Member 1's current review, alternatives, and implementation limitations are in [chain-of-responsibility-and-state.md](chain-of-responsibility-and-state.md). The payment lifecycle is a transition-table state machine, despite the earlier “State” label in this table.
 
 > Copy this structure for each of the 6 core patterns above (minimum 5 required by rubric):
 

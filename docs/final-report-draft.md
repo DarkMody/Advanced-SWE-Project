@@ -39,8 +39,8 @@ PayLink is a C# / .NET bill-payment and digital wallet backend backed by Postgre
 
 | Pattern | Owner | Module & Folder | Why it fits |
 |---|---|---|---|
-| State | Member 1 | `Modules/Payments/State/` | `[TODO: M1]` |
-| Chain of Responsibility | Member 1 | `Modules/FraudChecks/` | `[TODO: M1]` |
+| Enum/transition-table state machine (not GoF State Pattern) | Member 1 | `Payments/PaymentState.cs` and persistence `MoveAsync` | Documented in `docs/patterns/chain-of-responsibility-and-state.md` |
+| Chain of Responsibility | Member 1 | `Payments/FraudChecks.cs` with persistence-supplied counters | Documented in `docs/patterns/chain-of-responsibility-and-state.md` |
 | Adapter | Member 3 | `Modules/BillerIntegration/Adapters/` | `[TODO: M3]` |
 | Factory | Member 3 | `Modules/BillerIntegration/Factory/` | `[TODO: M3]` |
 | Command | Member 3 | `Modules/BillerIntegration/Retries/` | `[TODO: M3]` |
