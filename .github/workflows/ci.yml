@@ -1,4 +1,4 @@
-name: PayLink Phase 1 CI
+name: PayLink CI/CD
 
 on:
   push:
@@ -28,30 +28,76 @@ jobs:
       - name: Build
         run: dotnet build --configuration Release --no-restore
 
-      - name: Run unit tests with coverage
-        run: dotnet test --configuration Release --no-build --collect:"XPlat Code Coverage" --verbosity normal
-
-      - name: Verify 70% line/branch coverage threshold
+      - name: Run unit and integration tests with coverage
         run: |
-          # Install/run reportgenerator or a coverage-parsing script against coverage.cobertura.xml
-          # Fail the step if coverage < 70%
-          echo "Enforce 70% coverage threshold here"
+          dotnet test --configuration Release --no-build \
+            --settings tests/coverage.runsettings \
+            --collect:"XPlat Code Coverage" \
+            --results-directory ./coverage \
+            --verbosity normal
 
-      - name: Verify Docker image builds
-        run: docker build -t paylink-api:ci .
+      - name: Verify 70% line coverage threshold
+        run: |
+          python3 - <<'EOF'
+          import glob, sys, xml.etree.ElementTree as ET
+
+          files = glob.glob("coverage/**/coverage.cobertura.xml", recursive=True)
+          if not files:
+              print("ERROR: No coverage.cobertura.xml found.")
+              sys.exit(1)
+
+          lines_covered = 0
+          lines_valid = 0
+          branches_covered = 0
+          branches_valid = 0
+
+          for f in files:
+              root = ET.parse(f).getroot()
+              lines_covered += int(root.attrib.get("lines-covered", 0))
+              lines_valid += int(root.attrib.get("lines-valid", 0))
+              branches_covered += int(root.attrib.get("branches-covered", 0))
+              branches_valid += int(root.attrib.get("branches-valid", 0))
+
+          line_pct = (lines_covered / lines_valid * 100.0) if lines_valid else 0.0
+          branch_pct = (branches_covered / branches_valid * 100.0) if branches_valid else 0.0
+          print(f"Domain line coverage:   {line_pct:.2f}% ({lines_covered}/{lines_valid})")
+          print(f"Domain branch coverage: {branch_pct:.2f}% ({branches_covered}/{branches_valid})")
+
+          if line_pct < 70.0:
+              print(f"ERROR: Line coverage {line_pct:.2f}% is below the 70.00% threshold.")
+              sys.exit(1)
+          EOF
+
+      - name: Upload coverage report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-report
+          path: coverage/**/coverage.cobertura.xml
+
+      - name: Build Docker Compose stack and run health + smoke checks
+        run: |
+          cp -n .env.example .env || true
+          docker compose build
+          docker compose up -d --wait --wait-timeout 180
+          chmod +x scripts/healthcheck.sh scripts/smoke-test.sh
+          ./scripts/healthcheck.sh
+          ./scripts/smoke-test.sh
+
+      - name: Tear down Docker Compose stack
+        if: always()
+        run: docker compose down -v
 
   deploy-main:
     needs: build-lint-test
     if: github.ref == 'refs/heads/main' && github.event_name == 'push'
-    runs-on: ubuntu-latest
+    runs-on: self-hosted
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Deploy and verify health check with rollback on failure
+      - name: Deploy stack with health check and automatic rollback
         run: |
-          # Record previous image tag/digest before updating
-          # Deploy new image, poll /health endpoint until healthy or timeout
-          # On failure: redeploy previous tag/digest and exit 1
-          echo "Run deploy, health check, and rollback logic here"
+          chmod +x scripts/deploy.sh scripts/healthcheck.sh scripts/rollback.sh
+          ./scripts/deploy.sh

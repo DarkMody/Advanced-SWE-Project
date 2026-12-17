@@ -11,8 +11,13 @@ When a payment changes state, several independent things must happen (SMS, push,
 There was no notification code, only the `Notifications` tables and a read model for support. A direct call `smsProvider.Send(...)` from the payment service would have tied payment latency and success to the SMS provider.
 
 ## AI refactoring / design prompt and answer
-*(Fill with your real prompt.)* Draft: role = backend architect; context = payment states of section 2.5, FR-22/23, US-49..53, Redis as the broker; constraints = payments never fail because of notifications, at-least-once delivery, no personal data on the broker, retry 3 times then Undelivered; output = classes, SQL, tests.
-Answer: `IPaymentEventSubject` / `IPaymentEventObserver`, one `ChannelNotificationObserver` per channel, `NotificationDelivery` for send and retry, Redis Streams worker.
+**Prompt:**
+> Act as a backend architect. Design and implement `src/PayLink.Api/Modules/Notifications/` for PayLink payment state changes (`Completed`, `Failed`, `Refunded`).
+> Context: FR-22/23, US-49..53, and ADR-004 (Redis Streams as the broker between `api` in `Publisher` mode and `notifications-worker` in `Consumer` mode).
+> Constraints: payment completion/latency must never depend on SMS/Push availability; at-least-once delivery with idempotency; no PII (phone numbers/tokens) placed on the Redis stream; retry failed deliveries 3 times with backoff, then mark `Undelivered` with no cross-channel fallback. Provide pure unit tests, retry tests, event bus tests, and Hard Case #5.
+
+**Answer:**
+Implemented `IPaymentEventSubject` (`PaymentEventSubject`) and `IPaymentEventObserver` (`ChannelNotificationObserver` for `SmsChannel` and `PushChannel`), `NotificationDelivery.Decide` as a pure retry/state-transition function (up to 3 attempts, then `Undelivered`), `NotificationWorker` (Redis Streams consumer group `notifications` + retry sweeper), `RedisEventBus` / `InMemoryEventBus`, and migration `006_notification_delivery.sql`.
 
 ## Critique of the answer
 - Kept: the subject runs every observer even if one throws, and then throws an `AggregateException` so the broker redelivers; observers are idempotent (unique index), so redelivery is safe.

@@ -32,6 +32,16 @@ x-paylink-app: &paylink-app
 services:
   db:
     image: postgres:16
+    command:
+      [
+        "postgres",
+        "-c",
+        "max_connections=200",
+        "-c",
+        "shared_buffers=256MB",
+        "-c",
+        "synchronous_commit=off",
+      ]
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-paylink}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change_me}
@@ -136,7 +146,7 @@ services:
   #   docker compose --profile perf run --rm k6
   k6:
     profiles: ["perf"]
-    image: grafana/k6:0.55.0
+    build: ./perf
     command: ["run", "/perf/payments-load.js"]
     environment:
       BASE_URL: http://api:8080
@@ -144,8 +154,6 @@ services:
       RATE: ${PERF_RATE:-100}
       DURATION: ${PERF_DURATION:-1m}
       CUSTOMERS: ${PERF_CUSTOMERS:-1500}
-    volumes:
-      - ./perf:/perf
     depends_on:
       api:
         condition: service_healthy

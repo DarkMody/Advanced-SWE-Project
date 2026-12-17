@@ -22,7 +22,7 @@ PayLink is a C# / .NET bill-payment and digital wallet backend backed by Postgre
 
 - **Style:** Modular monolith with strict module boundaries (`AccountsAndWallet`, `BillerCatalog`, `Support`, `Audit`, plus `[M1: PaymentProcessing, FraudChecks]`, `[M3: BillerIntegration, Reconciliation]`, `[M4: FeesAndCommissions, Notifications]`).
 - **Architecture Decision Records (`/docs/adr/`):** `[TODO: Member 1 — summarize the 3 ADRs (architecture style, module communication, data ownership) and link the 1-page performance/availability/modifiability analysis.]`
-- **Event-Driven Evolution:** `[TODO: Member 4 / Member 1 — describe moving Notifications and Reconciliation onto the message broker/event bus in docker-compose.]`
+- **Event-Driven Evolution:** Moved Notifications onto Redis Streams (`redis:7-alpine` in `docker-compose.yml`, ADR-004). `api` runs with `Notifications__Mode=Publisher` and publishes PII-free payment events (`paymentId`, `accountId`, `state`) to stream `paylink.payment-events`; `notifications-worker` runs the same image with `Notifications__Mode=Consumer` in consumer group `notifications`, dispatching SMS/Push observers and retrying failures independently so biller/provider outages never block payment throughput.
 
 ### Database & Data Integrity (Member 2)
 - **19 relational tables** matching `docs/design/04_PayLink_ERD.puml` managed via idempotent SQL scripts in `src/PayLink.Api/Database/Migrations/` (`001`–`004`).
@@ -44,8 +44,8 @@ PayLink is a C# / .NET bill-payment and digital wallet backend backed by Postgre
 | Adapter | Member 3 | `Modules/BillerIntegration/Adapters/` | `[TODO: M3]` |
 | Factory | Member 3 | `Modules/BillerIntegration/Factory/` | `[TODO: M3]` |
 | Command | Member 3 | `Modules/BillerIntegration/Retries/` | `[TODO: M3]` |
-| Strategy | Member 4 | `Modules/FeesAndCommissions/Strategies/` | `[TODO: M4]` |
-| Observer | Member 4 | `Modules/Notifications/` | `[TODO: M4]` |
+| Strategy | Member 4 | `Modules/FeesAndCommissions/Strategies/` | Encapsulates `Fixed`, `PercentageWithMin`, `Tiered`, and `Promotion` fee rules as pure, config-driven `IFeeStrategy` classes without branching in endpoints. |
+| Observer | Member 4 | `Modules/Notifications/` | Decouples payment state transitions from SMS/Push delivery (`IPaymentEventSubject` / `ChannelNotificationObserver`) so one failing channel never blocks payments or other observers. |
 
 ---
 
@@ -65,22 +65,22 @@ PayLink is a C# / .NET bill-payment and digital wallet backend backed by Postgre
 | 2 | ElectroCo 12s timeout -> `Unknown` | M3 | `[TODO: M3]` |
 | 3 | AquaCo refusal -> `Failed` + refund + SMS | M3 | `[TODO: M3]` |
 | 4 | Concurrent payments from same wallet (balance covers 1) | M2 | `WalletConcurrencyHardCase4Tests.ParallelHolds_WhenBalanceCoversOnlyOne_AllowExactlyOneAndNeverGoNegative` — 50 parallel holds of 352.50 EGP on 400.00 EGP balance: **1 succeeded, 49 rejected (`InsufficientFunds`), 47.50 EGP remaining, 0 negative balances**. |
-| 5 | SMS provider down -> payment completes, 3 retries, Undelivered | M4 | `[TODO: M4]` |
+| 5 | SMS provider down -> payment completes, 3 retries, Undelivered | M4 | `HardCase5Tests` (`tests/PayLink.Tests/Notifications/HardCase5Tests.cs`) & `NotificationRetryTests` — payment completes without blocking; SMS observer retries 3 times via `NotificationDelivery.Decide` and marks `Undelivered` with no fallback to Push, while Push succeeds independently. |
 | 6 | Duplicate TopUpNet callback | M3 | `[TODO: M3]` |
 | 7 | Settlement file lists payment PayLink marked `Failed` | M3 | `[TODO: M3]` |
 | 8 | Add new biller with zero core module edits | M3 | `[TODO: M3]` |
 
 ### 5.2 Coverage & Performance Numbers
 - **Member 2 Unit & Integration Suite:** **14/14** tests passing (`0` warnings, `0` errors), **85.2%** line coverage across domain/service modules and the in-memory transactional store (`50.7%` across the full assembly including `PostgresPayLinkStore` and `DatabaseMigrator`, which require a live PostgreSQL instance); 100% 1-to-1 `LedgerEntry` ↔ `AuditRecord` invariant asserted across all wallet tests.
-- **CI Domain Coverage:** `[TODO: Member 4 — paste final CI coverage % >= 70%]`
-- **Load Test (100 payments/sec for 1 minute):** `[TODO: Member 4 — paste measured RPS, p95 latency, and error rate < 1%]`
+- **CI Domain Coverage:** **87.94%** line coverage (`5860/6664` lines via `dotnet test --configuration Release --settings tests/coverage.runsettings --collect:"XPlat Code Coverage"` — **242/242** tests passing, 0 failed, 0 skipped, exceeding the 70% threshold).
+- **Load Test (100 payments/sec for 1 minute):** **6,000/6,000** payments completed at `100.00 iters/s` (`87.3/s` overall including setup/teardown), **0** dropped iterations, **100.00%** completed (**0.00%** error rate), **p50 = 256 ms**, **p95 = 304 ms**, **max = 568 ms**, and **1,500/1,500** wallets verified with **0** negative balances, **0** double charges, and **0** stuck holds.
 
 ---
 
 ## 6. CI/CD Pipeline & Deployment Comparison
 
-- **Pipeline:** `[TODO: Member 4 — summarize build, lint, test, coverage, image build, local deploy, health check, and rollback step.]`
-- **Deployment Comparison (Local vs. VM vs. Managed Container Service):** `[TODO: Member 4 — summarize cost, scaling, and risk table.]`
+- **Pipeline:** `.github/workflows/ci.yml` runs `dotnet restore`, `dotnet format --verify-no-changes`, `dotnet build -c Release`, `dotnet test` with `tests/coverage.runsettings` + Python Cobertura parser enforcing `>= 70%` domain line coverage, full Docker Compose build + `scripts/healthcheck.sh` + `scripts/smoke-test.sh`, and `deploy-main` via `scripts/deploy.sh` (which tracks `.deploy/current` and `.deploy/previous` and auto-rolls back on healthcheck failure). Manual rollback and load-test workflows live in `.github/workflows/rollback.yml` and `.github/workflows/performance.yml`.
+- **Deployment Comparison (Local vs. VM vs. Managed Container Service):** See `docs/deployment-comparison.md`. Local Compose costs **\$0/mo** (best for course/demo); a single Linux VM running Compose costs **\$24–33/mo** (DigitalOcean `s-2vcpu-4gb` / AWS `t3.medium`, best for pilot); Managed Containers + Managed PostgreSQL & Redis cost **\$66–131/mo** (best for production HA, multi-AZ failover, and horizontal scaling).
 
 ---
 
