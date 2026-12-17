@@ -1,45 +1,48 @@
 # PayLink
 
-Bill-payment and wallet backend (C# / .NET 10, PostgreSQL, Redis).
+Bill-payment and digital wallet backend (C# / .NET + PostgreSQL).
 
-## Run (two commands)
+## Quick Start (2 Commands)
 
 ```bash
 cp .env.example .env
 docker compose up --build
 ```
 
-Check: `scripts/healthcheck.sh` (or `curl http://localhost:8080/health` and `/health/db`). Swagger (Development): `/swagger`.
-End-to-end check of a running stack: `scripts/smoke-test.sh` (needs `curl` and `jq`).
+Verify the stack is running:
+- **Liveness:** `curl http://localhost:8080/health`
+- **Database readiness:** `curl http://localhost:8080/health/db`
+- **OpenAPI / Swagger UI:** `http://localhost:8080/swagger`
+- **OpenAPI JSON spec:** `http://localhost:8080/swagger/v1/swagger.json`
 
-| Container | Role | Port |
-|---|---|---|
-| `api` | REST API, payment flow, publishes payment events | 8080 |
-| `notifications-worker` | Reads events from Redis, sends SMS/push, retries | 8084 |
-| `db` | PostgreSQL 16 | 5432 |
-| `redis` | Message broker (Redis Streams) | 6379 |
-| `electroco`, `aquaco`, `topupnet` | Mock billers (see `mocks/README.md`) | 8081, 8082, 8083 |
-
-## Pipeline and deployment
-
-- Every push: build, lint (`dotnet format`), unit and integration tests, coverage report with a 70% gate, mock biller tests, images, compose start, health check, smoke test (`.github/workflows/ci.yml`).
-- On `main`: the `deploy` job runs on a self-hosted runner (label `paylink-deploy`) and executes `scripts/deploy.sh`: build images tagged with the commit, start the stack, health check, automatic return to the previous version if the check fails.
-- Rollback by hand: `scripts/rollback.sh` (previous version) or `scripts/rollback.sh <tag>`, or the "Rollback local deployment" workflow.
-- Runner setup: install a GitHub self-hosted runner on the deployment machine with Docker, `curl` and `jq`, and add the label `paylink-deploy`.
-
-## Performance test
-
-`docker compose --profile perf run --rm k6` runs 100 payments/s for 1 minute. See `perf/README.md`.
-
-## Hard case 5 (SMS provider down)
+## Local Development & Tests
 
 ```bash
-curl -X POST localhost:8084/api/admin/notifications/sms-provider \
-  -H 'X-User-Role: Admin' -H 'Content-Type: application/json' -d '{"down": true}'
-# pay a bill: the payment completes, the push is sent, the SMS is retried after 30 s, 2 min, 10 min, then Undelivered
-curl localhost:8084/api/admin/notifications/payments/<paymentId> -H 'X-User-Role: Admin'
+dotnet restore
+dotnet build --configuration Release --no-restore
+dotnet test --configuration Release --no-build --verbosity normal
 ```
 
-## Documentation
+> Note: If running on a machine with only the .NET 8 SDK installed, pass `-p:PayLinkTargetFramework=net8.0` to `dotnet restore/build/test`. The default target framework remains `net10.0` for CI and Docker.
 
-`docs/` holds the requirements, design diagrams (`docs/design/`), ADRs (`docs/architecture/`), pattern notes (`docs/patterns/`), the prompt log, the deployment comparison and the Member 4 notes (`docs/member-4-devops-fees-notifications.md`).
+## Seeded Demo Data
+
+Database migrations (`src/PayLink.Api/Database/Migrations/001..005`) run automatically on startup against PostgreSQL (and are mirrored in `InMemoryPayLinkStore` when no DB connection string is configured):
+
+- **Billers:** `ELECTROCO` (REST/JSON), `AQUACO` (SOAP/XML), `TOPUPNET` (Async Callback), `NETCO` (Batch CSV)
+- **Demo Users (use `X-User-Id` / `X-User-Role` headers):**
+  - Admin: `aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa1` (`X-User-Role: Admin`)
+  - Support: `aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa2` (`X-User-Role: Support`)
+  - Agent (`TERM-001`, Account `bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbb3`): `aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa3` (`X-User-Role: Agent`)
+  - Customer (`Sara Demo`, Basic, Account `bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbb4`): `aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa4` (`X-User-Role: Customer`)
+
+## Module Structure
+
+- `src/PayLink.Api/Database/` — Versioned SQL migrations (`001`–`005`, 20 tables + append-only triggers) and `DatabaseMigrator`
+- `src/PayLink.Api/Modules/AccountsAndWallet/` — Customer registration, verification levels, ledger-computed wallets, top-ups, holds, finalization, releases, refunds
+- `src/PayLink.Api/Modules/BillerCatalog/` — Public active biller catalog + Admin biller/service/limit/fee/promotion/config management
+- `src/PayLink.Api/Modules/Support/` — Support payment search by reference (masked), account block/unblock, customer refund requests & support approval (FR-27)
+- `src/PayLink.Api/Modules/Audit/` — Immutable append-only audit log, Admin search, and Admin daily operational totals report (FR-28)
+- `src/PayLink.Api/Persistence/` — `IPayLinkStore`, `PostgresPayLinkStore` (`SELECT ... FOR UPDATE`), `InMemoryPayLinkStore`
+- `tests/PayLink.Tests/` — Unit, concurrency, API integration, and real PostgreSQL integration tests (set `PAYLINK_TEST_POSTGRES_CONNECTION` or run `docker compose up -d db`)
+- `docs/` — [requirements.md](docs/requirements.md), [design/](docs/design/), [patterns/pattern-notes.md](docs/patterns/pattern-notes.md), [prompt-log.md](docs/prompt-log.md), [final-report-draft.md](docs/final-report-draft.md)
