@@ -1,11 +1,19 @@
 using Npgsql;
 using System.Text.Json.Serialization;
 using PayLink.Api.BillerIntegration;
+using PayLink.Api.BillerIntegration.Callbacks;
+using PayLink.Api.BillerIntegration.Ports;
+using PayLink.Api.BillerIntegration.Reconciliation;
+using PayLink.Api.BillerIntegration.Requery;
 using PayLink.Api.Database;
 using PayLink.Api.Modules.AccountsAndWallet;
 using PayLink.Api.Modules.Audit;
 using PayLink.Api.Modules.BillerCatalog;
+using PayLink.Api.Modules.FeesAndCommissions;
+using PayLink.Api.Modules.FeesAndCommissions.Strategies;
+using PayLink.Api.Modules.Notifications;
 using PayLink.Api.Modules.Support;
+using PayLink.Api.Payments;
 using PayLink.Api.Persistence;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -28,10 +36,36 @@ builder.Services.AddBillerIntegration(builder.Configuration);
 builder.Services.AddSingleton<IPayLinkStore>(_ =>
     usePostgres ? new PostgresPayLinkStore(connectionString!) : new InMemoryPayLinkStore());
 
+
+// Member 4: Fees and Commissions (Strategy pattern). The strategies are found by the interface, so a new fee model is one new class.
+builder.Services.AddSingleton<IFeeStrategy, FixedFeeStrategy>();
+builder.Services.AddSingleton<IFeeStrategy, PercentageWithMinFeeStrategy>();
+builder.Services.AddSingleton<IFeeStrategy, TieredFeeStrategy>();
+builder.Services.AddSingleton<IFeeStrategy, PromotionFeeStrategy>();
+builder.Services.AddSingleton<FeeCalculator>();
+builder.Services.AddScoped<IFeeService, FeeService>();
+
+// Member 4: Notifications (Observer pattern) over a Redis Streams broker; see docs/architecture/ADR-004.
+builder.Services.AddNotifications(builder.Configuration, usePostgres ? connectionString : null);
+
 builder.Services.AddScoped<IAuditService, AuditService>();
 builder.Services.AddScoped<IAccountsAndWalletService, AccountsAndWalletService>();
 builder.Services.AddScoped<IBillerCatalogService, BillerCatalogService>();
 builder.Services.AddScoped<ISupportService, SupportService>();
+
+// Integration: one store implements the payment workflow and every port Biller Integration needs.
+builder.Services.AddSingleton(sp => (IPaymentRecordStore)sp.GetRequiredService<IPayLinkStore>());
+builder.Services.AddSingleton<IPaymentWorkflowStore>(sp => sp.GetRequiredService<IPaymentRecordStore>());
+builder.Services.AddSingleton<IUnknownPaymentStore>(sp => sp.GetRequiredService<IPaymentRecordStore>());
+builder.Services.AddSingleton<IBillerCallbackLog>(sp => sp.GetRequiredService<IPaymentRecordStore>());
+builder.Services.AddSingleton<IReconciliationPaymentReader>(sp => sp.GetRequiredService<IPaymentRecordStore>());
+builder.Services.AddSingleton<IReconciliationStore>(sp => sp.GetRequiredService<IPaymentRecordStore>());
+builder.Services.AddScoped<IPaymentOutcomeHandler, PaymentOutcomeHandler>();
+builder.Services.AddSingleton(PayLinkFraudChecks.CreateDefaultChain());
+builder.Services.AddScoped<PaymentProcessingService>();
+// The notifications worker container sets BackgroundJobs__Biller=false so that only the API runs the re-query and reconciliation jobs.
+if (builder.Configuration.GetValue("BackgroundJobs:Biller", true))
+    builder.Services.AddBillerBackgroundJobs(builder.Configuration);
 
 if (usePostgres)
 {
@@ -59,6 +93,8 @@ app.MapAccountsAndWalletEndpoints();
 app.MapBillerCatalogEndpoints();
 app.MapSupportEndpoints();
 app.MapAuditEndpoints();
+app.MapPaymentEndpoints();
+app.MapNotificationEndpoints();
 
 // Liveness: the app is running.
 app.MapGet("/health", () => Results.Ok(new { status = "Healthy" }));

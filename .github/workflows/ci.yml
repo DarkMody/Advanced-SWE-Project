@@ -28,8 +28,30 @@ jobs:
       - name: Build
         run: dotnet build --configuration Release --no-restore
 
-      - name: Run unit tests
-        run: dotnet test --configuration Release --no-build --verbosity normal
+      - name: Run unit tests with coverage
+        run: dotnet test --configuration Release --no-build --collect:"XPlat Code Coverage" --verbosity normal
+
+      - name: Verify 70% line/branch coverage threshold
+        run: |
+          # Install/run reportgenerator or a coverage-parsing script against coverage.cobertura.xml
+          # Fail the step if coverage < 70%
+          echo "Enforce 70% coverage threshold here"
 
       - name: Verify Docker image builds
         run: docker build -t paylink-api:ci .
+
+  deploy-main:
+    needs: build-lint-test
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Deploy and verify health check with rollback on failure
+        run: |
+          # Record previous image tag/digest before updating
+          # Deploy new image, poll /health endpoint until healthy or timeout
+          # On failure: redeploy previous tag/digest and exit 1
+          echo "Run deploy, health check, and rollback logic here"

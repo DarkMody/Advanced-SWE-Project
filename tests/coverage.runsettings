@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Coverage is measured on domain logic (the brief asks for 70% line coverage on it).
+  Not counted: code that needs a live PostgreSQL or HTTP host and is covered by the compose smoke test instead
+  (Postgres stores, SQL migrations, Program.cs, minimal-API endpoint files, MVC controllers).
+-->
+<RunSettings>
+  <DataCollectionRunSettings>
+    <DataCollectors>
+      <DataCollector friendlyName="XPlat Code Coverage">
+        <Configuration>
+          <Format>cobertura</Format>
+          <IncludeTestAssembly>false</IncludeTestAssembly>
+          <ExcludeByFile>**/Persistence/Postgres*.cs,**/Notifications/PostgresNotificationStore.cs,**/Database/**/*.cs,**/Program.cs,**/*Endpoints.cs,**/*Controller.cs</ExcludeByFile>
+        </Configuration>
+      </DataCollector>
+    </DataCollectors>
+  </DataCollectionRunSettings>
+</RunSettings>
