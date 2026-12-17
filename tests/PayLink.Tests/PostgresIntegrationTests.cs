@@ -3,7 +3,10 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging.Abstractions;
 using Npgsql;
 using PayLink.Api.Database;
@@ -378,6 +381,15 @@ public sealed class PostgresIntegrationTests(PostgresTestFixture fixture)
                 {
                     ["ConnectionStrings:Default"] = fixture.ConnectionString
                 });
+            });
+
+            // The host configuration override above makes /health/db check the isolated fixture DB.
+            // Explicitly replace the store as well, because Program's early startup configuration can
+            // otherwise select the in-memory store before WebApplicationFactory applies test config.
+            builder.ConfigureTestServices(services =>
+            {
+                services.RemoveAll<IPayLinkStore>();
+                services.AddSingleton<IPayLinkStore>(new PostgresPayLinkStore(fixture.ConnectionString));
             });
         });
 

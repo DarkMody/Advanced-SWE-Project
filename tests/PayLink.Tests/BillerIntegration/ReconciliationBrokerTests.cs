@@ -210,7 +210,7 @@ public class ReconciliationBrokerTests
         var result = await controller.Get(Day, CancellationToken.None);
 
         Assert.Equal(403, Assert.IsType<ObjectResult>(result).StatusCode);
-        var denied = Assert.Single(_accounts.GetAllAuditRecordsSnapshot().Where(a => a.Action == "AccessDenied"));
+        var denied = Assert.Single(_accounts.GetAllAuditRecordsSnapshot(), a => a.Action == "AccessDenied");
         Assert.Equal(Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa4"), denied.ActorUserId);
         Assert.Equal("Customer", denied.ActorType);
     }
@@ -231,7 +231,7 @@ public class ReconciliationBrokerTests
         var reviewed = Assert.Single(report!.Items);
         Assert.Equal("Support Agent", reviewed.ReviewedBy); // not a caller-supplied identity
         Assert.True(reviewed.IsReviewed);
-        var audit = Assert.Single(_accounts.GetAllAuditRecordsSnapshot().Where(a => a.Action == "ReconciliationItemReviewed"));
+        var audit = Assert.Single(_accounts.GetAllAuditRecordsSnapshot(), a => a.Action == "ReconciliationItemReviewed");
         Assert.Equal(Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa2"), audit.ActorUserId);
         Assert.Equal("Support", audit.ActorType);
     }
