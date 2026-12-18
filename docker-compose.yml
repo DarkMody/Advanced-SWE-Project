@@ -1,6 +1,47 @@
+# PayLink local stack: API, notifications worker, PostgreSQL, Redis (broker) and the three mock billers.
+#   cp .env.example .env && docker compose up --build
+# Rollback needs the image tag: see scripts/deploy.sh and scripts/rollback.sh.
+
+x-healthcheck-http:
+  &healthcheck-http # The .NET runtime image has no curl, so the check opens a TCP connection with bash (/dev/tcp is bash-only, not sh) and sends a GET.
+  test:
+    [
+      "CMD",
+      "bash",
+      "-c",
+      "exec 3<>/dev/tcp/127.0.0.1/8080 && printf 'GET /health HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n' >&3 && head -n1 <&3 | grep -q ' 200 '",
+    ]
+  interval: 60s
+  timeout: 3s
+  retries: 3
+  start_period: 10s
+
+x-paylink-app: &paylink-app
+  build: .
+  image: paylink/api:${PAYLINK_TAG:-local}
+  environment: &paylink-env
+    ConnectionStrings__Default: Host=db;Port=5432;Database=${POSTGRES_DB:-paylink};Username=${POSTGRES_USER:-paylink};Password=${POSTGRES_PASSWORD:-change_me}
+    Redis__ConnectionString: redis:6379
+    Billers__ELECTROCO__BaseUrl: http://electroco:8080
+    Billers__AQUACO__BaseUrl: http://aquaco:8080
+    Billers__TOPUPNET__BaseUrl: http://topupnet:8080
+    Billers__TOPUPNET__Extra__CallbackUrl: http://api:8080/api/callbacks/topupnet
+    Billers__ELECTROCO__Extra__SigningKey: ${ELECTROCO_SIGNING_KEY:-electroco-dev-signing-key}
+  healthcheck: *healthcheck-http
+
 services:
   db:
     image: postgres:16
+    command:
+      [
+        "postgres",
+        "-c",
+        "max_connections=200",
+        "-c",
+        "shared_buffers=256MB",
+        "-c",
+        "synchronous_commit=off",
+      ]
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-paylink}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change_me}
@@ -10,23 +51,139 @@ services:
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-paylink} -d ${POSTGRES_DB:-paylink}"]
+      test:
+        [
+          "CMD-SHELL",
+          "pg_isready -U ${POSTGRES_USER:-paylink} -d ${POSTGRES_DB:-paylink}",
+        ]
       interval: 5s
       timeout: 3s
       retries: 10
 
+  # The message broker (Redis Streams). Payment events go here; the notifications worker reads them.
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # The API. It publishes payment events to Redis and never sends a notification itself.
   api:
-    build: .
+    <<: *paylink-app
+    environment:
+      <<: *paylink-env
+      # The public demo identity header is enabled only in this local classroom API container.
+      ASPNETCORE_ENVIRONMENT: Development
+      Notifications__Mode: Publisher
+      Reconciliation__Mode: Publisher
     depends_on:
       db:
         condition: service_healthy
-    environment:
-      ConnectionStrings__Default: Host=db;Port=5432;Database=${POSTGRES_DB:-paylink};Username=${POSTGRES_USER:-paylink};Password=${POSTGRES_PASSWORD:-change_me}
+      redis:
+        condition: service_healthy
+      electroco:
+        condition: service_healthy
+      aquaco:
+        condition: service_healthy
+      topupnet:
+        condition: service_healthy
     ports:
       - "${API_PORT:-8080}:8080"
     restart: unless-stopped
 
-  # Mock billers (ElectroCo, AquaCo, TopUpNet) will be added in Phase 2.
+  # Same image, other role: reads payment events from Redis, sends SMS and push, retries failures.
+  # It does not run the biller re-query and reconciliation jobs (the API does).
+  notifications-worker:
+    <<: *paylink-app
+    environment:
+      <<: *paylink-env
+      ASPNETCORE_ENVIRONMENT: Production
+      Notifications__Mode: Consumer
+      Notifications__Sms__SimulateOutage: ${SMS_SIMULATE_OUTAGE:-false}
+      BackgroundJobs__Biller: "false"
+    depends_on:
+      api:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    ports:
+      - "${NOTIFICATIONS_PORT:-8084}:8080"
+    restart: unless-stopped
+
+  # Same image, third role: reads "reconcile this day" requests from Redis (stream paylink.reconciliation-requests),
+  # fetches the settlement files, compares them with the payments and saves the report (ADR-005).
+  # Notifications__Mode=Publisher only means "do not run the notification consumer here".
+  reconciliation-worker:
+    <<: *paylink-app
+    environment:
+      <<: *paylink-env
+      ASPNETCORE_ENVIRONMENT: Production
+      Notifications__Mode: Publisher
+      Reconciliation__Mode: Consumer
+      BackgroundJobs__Biller: "false"
+    depends_on:
+      api:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    ports:
+      - "${RECONCILIATION_PORT:-8085}:8080"
+    restart: unless-stopped
+
+  # Mock billers. Change their behaviour at runtime with POST /admin/config (see mocks/README.md).
+  electroco:
+    build: ./mocks/ElectroCo
+    image: paylink/electroco-mock:${PAYLINK_TAG:-local}
+    environment:
+      PORT: 8080
+      ELECTROCO_SIGNING_KEY: ${ELECTROCO_SIGNING_KEY:-electroco-dev-signing-key}
+    healthcheck: *healthcheck-http
+    ports:
+      - "${ELECTROCO_PORT:-8081}:8080"
+
+  aquaco:
+    build: ./mocks/AquaCo
+    image: paylink/aquaco-mock:${PAYLINK_TAG:-local}
+    environment:
+      PORT: 8080
+    healthcheck: *healthcheck-http
+    ports:
+      - "${AQUACO_PORT:-8082}:8080"
+
+  topupnet:
+    build: ./mocks/TopUpNet
+    image: paylink/topupnet-mock:${PAYLINK_TAG:-local}
+    environment:
+      PORT: 8080
+    healthcheck: *healthcheck-http
+    ports:
+      - "${TOPUPNET_PORT:-8083}:8080"
+
+  # Load test (100 payments per second for one minute). Not started by "up":
+  #   docker compose --profile perf run --rm k6
+  k6:
+    profiles: ["perf"]
+    build: ./perf
+    command: ["run", "/perf/payments-load.js"]
+    environment:
+      BASE_URL: http://api:8080
+      ELECTROCO_ADMIN_URL: http://electroco:8080
+      RATE: ${PERF_RATE:-100}
+      DURATION: ${PERF_DURATION:-1m}
+      CUSTOMERS: ${PERF_CUSTOMERS:-1500}
+    depends_on:
+      api:
+        condition: service_healthy
+      notifications-worker:
+        condition: service_healthy
 
 volumes:
   pgdata:
+  redisdata:

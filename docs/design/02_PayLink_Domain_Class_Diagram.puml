@@ -8,6 +8,7 @@ package "Identity & Accounts" {
     +Id : Guid
     +FullName : string
     +PhoneNumber : string
+    +EmailAddress : string?
     +PasswordHash : string
     +CreatedAtUtc : DateTime
     +GetMaskedPhone() : string

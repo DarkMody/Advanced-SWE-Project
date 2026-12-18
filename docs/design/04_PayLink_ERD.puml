@@ -234,6 +234,21 @@ entity "NotificationAttempts" as NotificationAttempts {
   * AttemptedAtUtc : TIMESTAMP(3) <<NOT NULL>>
 }
 
+entity "RefundRequests" as RefundRequests {
+  * Id : UUID <<PK>>
+  --
+  * PaymentId : UUID <<FK, NOT NULL>>
+  * PaymentReference : VARCHAR(40) <<NOT NULL>>
+  * CustomerAccountId : UUID <<FK, NOT NULL>>
+  * RequestedByUserId : UUID <<FK, NULL>>
+  * Reason : VARCHAR(500) <<NOT NULL>>
+  * Status : VARCHAR(20) <<NOT NULL>>
+  * CreatedAtUtc : TIMESTAMP(3) <<NOT NULL>>
+  * ResolvedAtUtc : TIMESTAMP(3) <<NULL>>
+  * ResolvedByUserId : UUID <<FK, NULL>>
+  * ResolutionNote : VARCHAR(500) <<NULL>>
+}
+
 Users ||--o| Accounts : "has (Customer/Agent)"
 Accounts ||--|| Wallets : "owns"
 Wallets ||--o{ LedgerEntries : "contains"
@@ -265,6 +280,10 @@ Users ||--o{ AccountBlocks : "blocked/unblocked by"
 Users ||--o{ Notifications : "recipient"
 Payments |o--o{ Notifications : "event source"
 Notifications ||--o{ NotificationAttempts : "delivery tries"
+
+Payments ||--o{ RefundRequests : "disputed refund"
+Accounts ||--o{ RefundRequests : "customer requests"
+Users |o--o{ RefundRequests : "requested/resolved by"
 
 note right of FeeRules
   UNIQUE(ServiceId, Version) preserves historical

@@ -1,0 +1,24 @@
+{
+  "profiles": {
+    "PayLink.Api": {
+      "commandName": "Project",
+      "launchBrowser": true,
+      "launchUrl": "swagger",
+      "environmentVariables": {
+        "ASPNETCORE_ENVIRONMENT": "Development",
+        "ConnectionStrings__Default": "InMemory"
+      },
+      "applicationUrl": "https://localhost:55221;http://localhost:55222"
+    },
+    "PayLink.Api (in-memory DB)": {
+      "commandName": "Project",
+      "launchBrowser": true,
+      "launchUrl": "swagger",
+      "environmentVariables": {
+        "ASPNETCORE_ENVIRONMENT": "Development",
+        "ConnectionStrings__Default": "InMemory"
+      },
+      "applicationUrl": "https://localhost:55221;http://localhost:55222"
+    }
+  }
+}

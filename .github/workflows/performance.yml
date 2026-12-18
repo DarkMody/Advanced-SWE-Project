@@ -1,0 +1,53 @@
+name: PayLink Performance Test
+
+on:
+  workflow_dispatch:
+    inputs:
+      rate:
+        description: "Payments per second"
+        required: false
+        default: "100"
+        type: string
+      duration:
+        description: "Sustained test duration"
+        required: false
+        default: "1m"
+        type: string
+      customers:
+        description: "Number of test customers"
+        required: false
+        default: "1500"
+        type: string
+
+jobs:
+  load-test:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Start PayLink Docker Compose stack
+        run: |
+          cp -n .env.example .env || true
+          docker compose up -d --build --wait --wait-timeout 180
+          chmod +x scripts/healthcheck.sh
+          ./scripts/healthcheck.sh
+
+      - name: Run k6 load test (100 payments/sec for 1m)
+        env:
+          PERF_RATE: ${{ inputs.rate }}
+          PERF_DURATION: ${{ inputs.duration }}
+          PERF_CUSTOMERS: ${{ inputs.customers }}
+        run: docker compose --profile perf run --rm k6
+
+      - name: Upload k6 summary artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: perf-summary
+          path: perf/results/summary.json
+
+      - name: Tear down Docker Compose stack
+        if: always()
+        run: docker compose down -v

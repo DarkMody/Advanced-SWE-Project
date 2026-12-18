@@ -37,7 +37,7 @@ alt Fraud check fails
 else Fraud check passes
     Fraud --> Payment : Approved
     Payment -> Wallet : Hold total amount (Bill + Fee)
-    
+
     alt Insufficient balance
         Wallet --> Payment : Insufficient funds
         note over Payment : State: Rejected
