@@ -64,10 +64,7 @@ public sealed class HardCase5Tests
 
         // 2. The notification side (a different "service") picks the event up from the broker.
         var rows = await EventuallyAsync(() => h.ForPaymentAsync(payment.Id),
-            r => r.Count == 3 &&
-                 r.Any(n => n.Channel == NotificationChannels.Push && n.Status == NotificationStatuses.Sent) &&
-                 r.Any(n => n.Channel == NotificationChannels.Email && n.Status == NotificationStatuses.Sent) &&
-                 r.Any(n => n.Channel == NotificationChannels.Sms && n.Status == NotificationStatuses.Pending));
+            r => r.Count == 3 && r.Any(n => n.Channel == NotificationChannels.Push && n.Status == NotificationStatuses.Sent));
         Assert.Equal(NotificationStatuses.Sent, rows.Single(n => n.Channel == NotificationChannels.Push).Status);
         Assert.Equal(NotificationStatuses.Sent, rows.Single(n => n.Channel == NotificationChannels.Email).Status);
         Assert.Equal(NotificationStatuses.Pending, rows.Single(n => n.Channel == NotificationChannels.Sms).Status);
