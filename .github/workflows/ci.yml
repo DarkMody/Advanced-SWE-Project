@@ -49,9 +49,13 @@ jobs:
         run: dotnet build --configuration Release --no-restore
 
       - name: Run all solution tests (API + Mock servers)
+        env:
+          ConnectionStrings__Default: InMemory
         run: dotnet test --configuration Release --no-build --verbosity normal
 
       - name: Run PayLink.Tests with domain coverage
+        env:
+          ConnectionStrings__Default: InMemory
         run: |
           dotnet test tests/PayLink.Tests/PayLink.Tests.csproj --configuration Release --no-build \
             --settings tests/coverage.runsettings \
