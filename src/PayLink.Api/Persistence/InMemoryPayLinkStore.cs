@@ -1335,7 +1335,7 @@ public sealed partial class InMemoryPayLinkStore : IPayLinkStore
         }
 
         var refundResult = await RefundCompletedPaymentAtomicAsync(
-            new RefundPaymentRequest(payment.CustomerAccountId, payment.Id, payment.PaymentReference, payment.TotalAmount, reason),
+            new RefundPaymentRequest(payment.InitiatingAgentAccountId ?? payment.CustomerAccountId, payment.Id, payment.PaymentReference, payment.TotalAmount, reason),
             actor,
             nowUtc,
             ct);

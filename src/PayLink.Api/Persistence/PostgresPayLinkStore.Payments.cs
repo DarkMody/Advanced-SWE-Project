@@ -103,9 +103,13 @@ public sealed partial class PostgresPayLinkStore : IPaymentRecordStore
 
             var agentUserId = (Guid?)null;
             var agentBlocked = false;
+            var payerWallet = wallet; // the customer's wallet pays, unless an agent is paying
+            var payerAccountId = customerId;
             if (agentId is { } agent)
             {
                 var info = await LockAccountAndWalletAsync(conn, tx, agent, ct) ?? throw new ArgumentException("Agent account was not found.");
+                payerWallet = info;
+                payerAccountId = agent;
                 agentBlocked = await IsAccountBlockedCoreAsync(conn, tx, agent, info.AccountStatus, now, ct);
                 await using var c = Sql(conn, tx, """SELECT "UserId" FROM "Accounts" WHERE "Id" = @a;""", ("a", agent));
                 agentUserId = (Guid)(await c.ExecuteScalarAsync(ct))!;
@@ -129,7 +133,7 @@ public sealed partial class PostgresPayLinkStore : IPaymentRecordStore
             var rejection = decision.RejectionReason;
             if (decision.IsAllowed)
             {
-                var balance = await ComputeBalanceCoreAsync(conn, tx, wallet.WalletId, customerId, wallet.Currency, ct);
+                var balance = await ComputeBalanceCoreAsync(conn, tx, payerWallet.WalletId, payerAccountId, payerWallet.Currency, ct);
                 if (balance.AvailableBalance < total)
                     rejection = $"Insufficient funds. Available: {balance.AvailableBalance:F2} EGP, required: {total:F2} EGP.";
             }
@@ -169,7 +173,7 @@ public sealed partial class PostgresPayLinkStore : IPaymentRecordStore
             await AddTransitionAsync(conn, tx, id, null, PaymentState.Initiated, "Payment submitted.", ct);
             await AddTransitionAsync(conn, tx, id, PaymentState.Initiated, state, rejection ?? "Funds held.", ct);
             if (rejection is null)
-                await MoveMoneyAsync(conn, tx, wallet.WalletId, id, reference, LedgerEntryType.Hold, -total, total, agentUserId, ct);
+                await MoveMoneyAsync(conn, tx, payerWallet.WalletId, id, reference, LedgerEntryType.Hold, -total, total, agentUserId, ct);
             await AuditPaymentAsync(conn, tx, reference, "Payment" + state, rejection ?? "Funds held.", ct);
 
             var payment = (await ReadSnapshotAsync(conn, tx, """p."Id" = @v""", id, ct))!;
@@ -210,6 +214,8 @@ public sealed partial class PostgresPayLinkStore : IPaymentRecordStore
                     ?? throw new InvalidOperationException("Customer wallet was not found.");
                 var agent = agentId is null ? null : await LockAccountAndWalletAsync(conn, tx, agentId.Value, ct);
                 var agentUserId = (Guid?)null;
+                // The wallet that was charged at submission: the agent's when an agent paid, otherwise the customer's.
+                var payerWalletId = agent is { } payingAgent ? payingAgent.WalletId : wallet.WalletId;
                 if (agentId is not null)
                 {
                     await using var c = Sql(conn, tx, """SELECT "UserId" FROM "Accounts" WHERE "Id" = @a;""", ("a", agentId));
@@ -221,13 +227,13 @@ public sealed partial class PostgresPayLinkStore : IPaymentRecordStore
 
                 if (target == PaymentState.Failed)
                 {
-                    await Money(LedgerEntryType.ReleaseHold, wallet.WalletId, payment.TotalAmount, -payment.TotalAmount);
+                    await Money(LedgerEntryType.ReleaseHold, payerWalletId, payment.TotalAmount, -payment.TotalAmount);
                 }
                 else
                 {
-                    await Money(LedgerEntryType.FinalCharge, wallet.WalletId, 0, -payment.PrincipalAmount);
+                    await Money(LedgerEntryType.FinalCharge, payerWalletId, 0, -payment.PrincipalAmount);
                     if (payment.FeeAmount > 0)
-                        await Money(LedgerEntryType.FeeIncome, wallet.WalletId, 0, -payment.FeeAmount);
+                        await Money(LedgerEntryType.FeeIncome, payerWalletId, 0, -payment.FeeAmount);
                     if (agent is not null && commission > 0)
                         await Money(LedgerEntryType.AgentCommission, agent.Value.WalletId, commission, 0);
                 }

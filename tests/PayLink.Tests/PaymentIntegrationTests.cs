@@ -51,6 +51,61 @@ public sealed class PaymentIntegrationTests
         Assert.Equal(held, balance.HeldBalance);
     }
 
+    private static readonly Guid Agent = PayLinkTestContext.DemoAgentAccountId;
+    private static readonly Guid AgentUser = PayLinkTestContext.DemoAgentUserId;
+
+    private static PaymentCommand AgentCommand(string key, decimal amount = 350m, decimal commission = 1m) => new(Customer, Agent, Electricity, "ELECTROCO",
+        key, $"agent-hash-{amount}", """{"meter_number":"123456"}""", amount, 2.50m, commission);
+
+    private async Task TopUpAgentAsync(decimal amount) => await _store.CreditTopUpAtomicAsync(Agent,
+        Api.Modules.AccountsAndWallet.LedgerEntryType.TopUpCard, amount, null, "TopUp", "test", null,
+        RequestActor.System, DateTime.UtcNow);
+
+    private async Task AssertAgentWalletAsync(decimal available, decimal held)
+    {
+        var balance = (await _store.GetWalletBalanceAsync(Agent))!;
+        Assert.Equal(available, balance.AvailableBalance);
+        Assert.Equal(held, balance.HeldBalance);
+    }
+
+    [Fact]
+    public async Task AgentPayment_IsChargedToTheAgentWallet_NotTheCustomer()
+    {
+        await TopUpAsync(1000m);
+        await TopUpAgentAsync(1000m);
+
+        var payment = await Service().ProcessAsync(AgentCommand("agent-1"));
+
+        Assert.Equal(PaymentState.Completed, payment.State);
+        await AssertWalletAsync(1000m, 0m);            // customer untouched
+        await AssertAgentWalletAsync(647.50m + 1m, 0m); // 352.50 charged, 1.00 commission earned
+    }
+
+    [Fact]
+    public async Task AgentPayment_WithEmptyAgentWallet_IsRejected_EvenIfTheCustomerHasMoney()
+    {
+        await TopUpAsync(1000m);
+
+        var payment = await Service().ProcessAsync(AgentCommand("agent-2"));
+
+        Assert.Equal(PaymentState.Rejected, payment.State);
+        await AssertWalletAsync(1000m, 0m);
+        await AssertAgentWalletAsync(0m, 0m);
+    }
+
+    [Fact]
+    public async Task AgentPayment_Refusal_ReleasesTheHoldOnTheAgentWallet()
+    {
+        await TopUpAgentAsync(1000m);
+        _billers.Result = BillerPaymentResult.Refused("E42", "Above the bill amount.");
+
+        var payment = await Service().ProcessAsync(AgentCommand("agent-3"));
+
+        Assert.Equal(PaymentState.Refunded, payment.State);
+        await AssertAgentWalletAsync(1000m, 0m);
+        await AssertWalletAsync(0m, 0m);
+    }
+
     [Fact]
     public async Task HardCase1_SameRequestTwice_ChargesOnce()
     {

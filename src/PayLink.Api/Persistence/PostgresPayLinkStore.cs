@@ -1761,7 +1761,7 @@ public sealed partial class PostgresPayLinkStore(string connectionString) : IPay
             string? state = null;
 
             await using (var sel = new NpgsqlCommand("""
-                SELECT "Id", "CustomerAccountId", "TotalAmount", "State"
+                SELECT "Id", COALESCE("InitiatingAgentAccountId", "CustomerAccountId"), "TotalAmount", "State"
                 FROM "Payments"
                 WHERE "PaymentReference" = @ref
                 FOR UPDATE;

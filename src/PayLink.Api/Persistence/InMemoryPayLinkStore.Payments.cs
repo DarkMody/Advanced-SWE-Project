@@ -118,8 +118,9 @@ public sealed partial class InMemoryPayLinkStore : IPaymentRecordStore
 
             if (decision.IsAllowed)
             {
+                // The agent pays from the agent's own wallet; otherwise the customer's wallet pays.
                 var hold = await HoldFundsAtomicAsync(
-                    new HoldFundsRequest(customerId, payment.Id, payment.PaymentReference, payment.TotalAmount),
+                    new HoldFundsRequest(agentId ?? customerId, payment.Id, payment.PaymentReference, payment.TotalAmount),
                     RequestActor.System, now, CancellationToken.None);
                 rejection = hold.IsSuccess ? null : hold.ErrorMessage;
             }
@@ -143,16 +144,17 @@ public sealed partial class InMemoryPayLinkStore : IPaymentRecordStore
 
             var now = DateTime.UtcNow;
             var extra = _extras[paymentId];
+            var payerAccountId = payment.InitiatingAgentAccountId ?? payment.CustomerAccountId;
             OperationResult<WalletBalance>? money = null;
             if (target == PaymentState.Completed)
             {
-                money = await FinalizeHoldAtomicAsync(new FinalizeHoldRequest(payment.CustomerAccountId, extra.AgentUserId,
+                money = await FinalizeHoldAtomicAsync(new FinalizeHoldRequest(payerAccountId, extra.AgentUserId,
                     paymentId, payment.PaymentReference, payment.PrincipalAmount, payment.FeeAmount, payment.AgentCommissionAmount),
                     RequestActor.System, now, CancellationToken.None);
             }
             else if (target == PaymentState.Failed)
             {
-                money = await ReleaseHoldAtomicAsync(new ReleaseHoldRequest(payment.CustomerAccountId, paymentId,
+                money = await ReleaseHoldAtomicAsync(new ReleaseHoldRequest(payerAccountId, paymentId,
                     payment.PaymentReference, payment.TotalAmount, reason), RequestActor.System, now, CancellationToken.None);
             }
 

@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using PayLink.Api.BillerIntegration.Contracts;
+using PayLink.Api.BillerIntegration.Gateway;
 using PayLink.Api.Endpoints;
 using PayLink.Api.Modules.BillerCatalog;
 using PayLink.Api.Modules.FeesAndCommissions;
@@ -12,8 +13,12 @@ namespace PayLink.Api.Payments;
 
 public sealed record InquiryRequest(Guid ServiceId, Dictionary<string, string> Fields);
 
+/// <summary>
+/// Amount is optional: when it is left out, the amount due is asked from the biller (inquiry) and charged in full.
+/// The wallet that pays is the customer's, or the agent's own wallet when AgentAccountId is sent.
+/// </summary>
 public sealed record PayRequest(
-    Guid CustomerAccountId, Guid ServiceId, decimal Amount, Dictionary<string, string> Fields, Guid? AgentAccountId = null);
+    Guid CustomerAccountId, Guid ServiceId, decimal? Amount, Dictionary<string, string> Fields, Guid? AgentAccountId = null);
 
 public sealed record PaymentResponse(
     string PaymentReference, PaymentState State, decimal Amount, decimal Fee, decimal Total, string Message);
@@ -30,7 +35,16 @@ public static class PaymentEndpoints
             if (error is not null)
                 return Fail(400, "InvalidRequest", error);
 
-            var bill = await billers.InquireAsync(new BillInquiryRequest(biller!.Code, request.Fields), ct);
+            BillInquiryResult bill;
+            try
+            {
+                bill = await billers.InquireAsync(new BillInquiryRequest(biller!.Code, request.Fields), ct);
+            }
+            catch (Exception exception) when (exception is UnknownBillerException or BillerConfigurationException)
+            {
+                return Fail(503, "BillerUnavailable", "This biller is not available right now.");
+            }
+
             if (bill.Status != InquiryStatus.Found || bill.AmountDue is not { } due)
                 return Fail(bill.Status == InquiryStatus.Unavailable ? 503 : 422, "Bill" + bill.Status, bill.Message ?? "No bill available.");
 
@@ -38,13 +52,13 @@ public static class PaymentEndpoints
             return Results.Ok(new { amountDue = due, fee, total = due + fee, customerName = bill.CustomerName });
         });
 
-        group.MapPost("/", async (PayRequest request, HttpContext ctx, IPaymentRecordStore store, PaymentProcessingService payments, IFeeService fees) =>
+        group.MapPost("/", async (PayRequest request, HttpContext ctx, IPaymentRecordStore store, PaymentProcessingService payments, IFeeService fees, IBillerAdapterFactory adapters, IBillerGateway billers) =>
         {
             var ct = ctx.RequestAborted;
             var key = ctx.Request.Headers["Idempotency-Key"].FirstOrDefault()?.Trim();
             if (string.IsNullOrEmpty(key) || key.Length > 100)
                 return Fail(400, "IdempotencyKeyRequired", "Send an Idempotency-Key header of 1 to 100 characters.");
-            if (request.Amount <= 0 || decimal.Round(request.Amount, 2) != request.Amount)
+            if (request.Amount is { } given && (given <= 0 || decimal.Round(given, 2) != given))
                 return Fail(400, "InvalidAmount", "Amount must be positive with at most two decimals.");
 
             var actor = await EndpointHelpers.ResolveActorAsync(ctx, store);
@@ -58,21 +72,51 @@ public static class PaymentEndpoints
             var (service, biller, error) = await FindServiceAsync(store, request.ServiceId, request.Fields, ct);
             if (error is not null)
                 return Fail(400, "InvalidRequest", error);
-            if (request.Amount < service!.MinAmount || request.Amount > service.MaxAmount)
+            // No adapter for this biller (e.g. NETCO is in the catalog but not integrated yet): say so now, before any money is held.
+            try
+            {
+                adapters.Create(biller!.Code);
+            }
+            catch (UnknownBillerException)
+            {
+                return Fail(503, "BillerUnavailable", "This biller is not available right now.");
+            }
+
+            // No amount in the request: the amount due comes from the biller, so the caller never types it.
+            var amount = request.Amount ?? 0m;
+            if (request.Amount is null)
+            {
+                BillInquiryResult bill;
+                try
+                {
+                    bill = await billers.InquireAsync(new BillInquiryRequest(biller.Code, request.Fields), ct);
+                }
+                catch (Exception exception) when (exception is UnknownBillerException or BillerConfigurationException)
+                {
+                    return Fail(503, "BillerUnavailable", "This biller is not available right now.");
+                }
+
+                if (bill.Status != InquiryStatus.Found || bill.AmountDue is not { } due)
+                    return Fail(bill.Status == InquiryStatus.Unavailable ? 503 : 422, "Bill" + bill.Status, bill.Message ?? "No bill available.");
+                amount = decimal.Round(due, 2);
+            }
+
+            if (amount < service!.MinAmount || amount > service.MaxAmount)
                 return Fail(422, "AmountOutOfRange", $"Amount must be between {service.MinAmount:0.00} and {service.MaxAmount:0.00} EGP.");
 
-            var quote = await fees.QuoteAsync(service, request.Amount, paidByAgent: request.AgentAccountId is not null, ct);
+            var quote = await fees.QuoteAsync(service, amount, paidByAgent: request.AgentAccountId is not null, ct);
             var fee = quote.Fee;
             var commission = quote.AgentCommission;
 
             var input = JsonSerializer.Serialize(new SortedDictionary<string, string>(request.Fields, StringComparer.Ordinal));
-            // "0.##" so that 350 and 350.00 are the same request.
+            // "0.##" so that 350 and 350.00 are the same request. "auto" = amount taken from the bill, so a retry with the same key is the same request.
+            var amountKey = request.Amount is { } typed ? typed.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture) : "auto";
             var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(FormattableString.Invariant(
-                $"{request.ServiceId}|{request.Amount:0.##}|{request.AgentAccountId}|{input}"))));
+                $"{request.ServiceId}|{amountKey}|{request.AgentAccountId}|{input}"))));
             try
             {
                 var payment = await payments.ProcessAsync(new PaymentCommand(request.CustomerAccountId, request.AgentAccountId,
-                    service.Id, biller!.Code, key, hash, input, request.Amount, fee, commission), ct);
+                    service.Id, biller.Code, key, hash, input, amount, fee, commission), ct);
                 return ToResult(payment);
             }
             catch (IdempotencyConflictException exception)
@@ -80,6 +124,50 @@ public static class PaymentEndpoints
                 return Fail(409, "IdempotencyConflict", exception.Message);
             }
         });
+
+        // Read one payment: its current state, amounts and history. Customer or agent who made it, Support and Admin.
+        group.MapGet("/{reference}", async (string reference, HttpContext ctx, IPaymentRecordStore store) =>
+        {
+            var ct = ctx.RequestAborted;
+            var actor = await EndpointHelpers.ResolveActorAsync(ctx, store);
+            if (actor.UserId is not { } userId)
+                return Fail(401, "Unauthorized", "A valid authenticated user is required.");
+
+            var found = await store.SearchPaymentByReferenceAsync(reference.Trim(), ct);
+            if (found is null)
+                return Fail(404, "PaymentNotFound", "Payment not found.");
+
+            var p = found.Payment;
+            var isStaff = actor.Role is "Admin" or "Support";
+            if (!isStaff)
+            {
+                var customer = await store.GetAccountBundleAsync(p.CustomerAccountId, ct);
+                var agent = p.InitiatingAgentAccountId is { } agentAccountId
+                    ? await store.GetAccountBundleAsync(agentAccountId, ct)
+                    : null;
+                var isParty = (customer is { } c && c.User.Id == userId) || (agent is { } a && a.User.Id == userId);
+                if (!isParty)
+                    return Fail(404, "PaymentNotFound", "Payment not found."); // same answer as "missing": do not reveal other people's references
+            }
+
+            return Results.Ok(new
+            {
+                paymentReference = p.PaymentReference,
+                state = p.State,
+                amount = p.PrincipalAmount,
+                fee = p.FeeAmount,
+                total = p.TotalAmount,
+                biller = p.BillerName,
+                service = p.ServiceName,
+                customerIdentifier = p.CustomerIdentifierMasked,
+                billerReference = p.BillerReference,
+                failureReason = p.FailureReason,
+                createdAtUtc = p.CreatedAtUtc,
+                updatedAtUtc = p.UpdatedAtUtc,
+                history = found.StateTransitions
+            });
+        })
+        .WithSummary("Get a payment by its PayLink reference (owner, Support or Admin)");
     }
 
     private static IResult ToResult(PaymentSnapshot p)
